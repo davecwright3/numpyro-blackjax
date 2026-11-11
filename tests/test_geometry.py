@@ -1,0 +1,119 @@
+"""Metric estimators and inner-kernel tuning."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import numpyro
+import numpyro.distributions as dist
+import pytest
+
+from numpyro_blackjax_samplers import TemperedSMC, geometry, hmc_mutation
+
+SCALES = jnp.array([1e-3, 1.0, 1e3])
+
+
+def gaussian_population(key, cov, num=4000):
+    chol = jnp.linalg.cholesky(cov)
+    x = jax.random.normal(key, (num, cov.shape[0])) @ chol.T
+    grads = -jnp.linalg.solve(cov, x.T).T
+    return x, grads
+
+
+@pytest.mark.parametrize("name", ["variance_diag", "fisher_diag", "score_diag"])
+def test_diagonal_estimators_recover_gaussian_variances(name):
+    x, grads = gaussian_population(jax.random.key(0), jnp.diag(SCALES**2))
+    estimate = geometry.METRIC_ESTIMATORS[name](x, grads)
+    np.testing.assert_allclose(estimate, SCALES**2, rtol=0.1)
+
+
+def test_fisher_diag_is_exact_for_a_gaussian_from_any_sample():
+    # the score is linear in x, so Var[x] / Var[grad] has no sampling noise
+    x, grads = gaussian_population(jax.random.key(1), jnp.diag(SCALES**2), num=5)
+    np.testing.assert_allclose(geometry.fisher_diag(x, grads), SCALES**2, rtol=1e-10)
+
+
+def test_dense_recovers_covariance_and_stays_positive_definite():
+    cov = jnp.array([[1.0, 0.9], [0.9, 1.0]])
+    x, grads = gaussian_population(jax.random.key(2), cov)
+    np.testing.assert_allclose(geometry.dense(x, grads), cov, atol=0.05)
+    # fewer particles than dimensions: still positive definite
+    few = jax.random.normal(jax.random.key(3), (5, 20))
+    assert jnp.all(jnp.linalg.eigvalsh(geometry.dense(few, few)) > 0.0)
+
+
+def test_score_diag_ignores_mode_separation():
+    """Two unit-width modes 200 apart: the score sees width, the variance sees gap."""
+    key_x, key_side = jax.random.split(jax.random.key(4))
+    side = jnp.where(jax.random.bernoulli(key_side, 0.5, (4000, 1)), 100.0, -100.0)
+    x = side + jax.random.normal(key_x, (4000, 1))
+    grads = -(x - side)  # well-separated mixture: score of the local component
+    np.testing.assert_allclose(geometry.score_diag(x, grads), 1.0, rtol=0.1)
+    np.testing.assert_allclose(geometry.fisher_diag(x, grads), 100.0, rtol=0.1)
+    np.testing.assert_allclose(geometry.variance_diag(x, grads), 1e4, rtol=0.1)
+
+
+def test_unknown_metric_name():
+    with pytest.raises(ValueError, match="Unknown metric"):
+        geometry.resolve_metric_estimator("nope")
+
+
+def anisotropic_model(y):
+    x = numpyro.sample("x", dist.Normal(0.0, 1e4).expand([3]).to_event(1))
+    numpyro.sample("y", dist.Normal(x, SCALES).to_event(1), obs=y)
+
+
+def correlated_model(precision):
+    x = numpyro.sample("x", dist.Normal(0.0, 10.0).expand([2]).to_event(1))
+    numpyro.factor("loglike", -0.5 * x @ precision @ x)
+
+
+def test_tuning_on_badly_scaled_target():
+    """Scales spanning six orders of magnitude, far narrower than the prior."""
+    y = jnp.array([0.5, -2.0, 300.0])
+    result = TemperedSMC(anisotropic_model, num_particles=1000, num_independent_runs=4).run(
+        jax.random.key(5), y
+    )
+    x = result.get_samples()["x"]
+    np.testing.assert_allclose(x.std(0), SCALES, rtol=0.05)
+    np.testing.assert_allclose((x.mean(0) - y) / SCALES, 0.0, atol=0.1)
+
+    n = int(result.num_steps[0])
+    acceptance = result.acceptance_rate[0, 2:n]  # after the first steps settle
+    assert jnp.all((acceptance > 0.6) & (acceptance < 0.95))
+    # step size is in metric-normalised units: it does not track the target's
+    # shrinking physical scale, and trajectories do not collapse
+    step_size = result.step_size[0, 2:n]
+    assert float(step_size.max() / step_size.min()) < 3.0
+    trajectory = step_size * result.num_integration_steps[0, 2:n]
+    assert jnp.all(trajectory >= 0.99 * np.pi / 2)
+    assert int(result.num_divergent[0, :n].sum()) == 0
+
+
+def test_dense_metric_helps_on_correlated_target():
+    rho = 0.999
+    cov = jnp.array([[1.0, rho], [rho, 1.0]])
+    precision = jnp.linalg.inv(cov)
+
+    def final_step_size(metric):
+        result = TemperedSMC(correlated_model, num_particles=1000, metric=metric).run(
+            jax.random.key(6), precision
+        )
+        x = result.get_samples()["x"]
+        np.testing.assert_allclose(jnp.cov(x, rowvar=False), cov, atol=0.15)
+        return float(result.step_size[0, int(result.num_steps[0]) - 1])
+
+    # with the correlation absorbed by the metric the kernel can take much
+    # larger normalised steps
+    assert final_step_size("dense") > 2.0 * final_step_size("fisher_diag")
+
+
+def test_low_rank_metric_runs():
+    precision = jnp.linalg.inv(jnp.array([[1.0, 0.99], [0.99, 1.0]]))
+    result = TemperedSMC(
+        correlated_model,
+        num_particles=1000,
+        mutation=hmc_mutation(geometry.fisher_low_rank(max_rank=1)),
+    ).run(jax.random.key(7), precision)
+    x = result.get_samples()["x"]
+    assert not bool(result.reached_max_steps[0])
+    np.testing.assert_allclose(x.std(0), 1.0, rtol=0.1)

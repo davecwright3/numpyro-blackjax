@@ -1,0 +1,268 @@
+"""Turn a NumPyro model into the pieces a Blackjax sampler needs.
+
+Everything here works in NumPyro's unconstrained space. Positions are dicts of
+unconstrained values keyed by latent site name (a pytree), which is the
+convention of both NumPyro and Blackjax; code that needs a flat vector calls
+``jax.flatten_util.ravel_pytree`` at the point of use.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from functools import partial
+from typing import Any, NamedTuple
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import numpyro.distributions as dist
+from numpyro import handlers
+from numpyro.infer import Predictive
+from numpyro.infer.util import (
+    compute_log_probs,
+    constrain_fn,
+    initialize_model,
+    unconstrain_fn,
+)
+
+from numpyro_blackjax_samplers._compat import jacobian_site_name, unconstrain_reparam
+
+__all__ = ["CompiledModel", "compile_model"]
+
+Position = dict[str, jax.Array]
+
+
+class CompiledModel(NamedTuple):
+    """A NumPyro model split into prior and likelihood in unconstrained space.
+
+    Attributes
+    ----------
+    logprior_fn
+        ``position -> scalar``. Log density of the prior in unconstrained
+        space, including the log-abs-det-Jacobian of every support transform.
+    loglikelihood_fn
+        ``position -> scalar``. Log likelihood. Non-finite values (NaN, ±inf)
+        are replaced by a large finite negative number, see ``compile_model``.
+    sample_prior
+        ``(rng_key, num_samples) -> position`` with leaves of shape
+        ``(num_samples, ...)``. Exact prior draws in unconstrained space.
+        Raises ``ValueError`` if the prior cannot be sampled directly.
+    constrain
+        Maps a batch of positions (leaves ``(num_samples, ...)``) to
+        constrained values, including deterministic sites.
+    prototype
+        One valid position; fixes the pytree structure and leaf shapes.
+    site_slices
+        Where each latent site sits in ``ravel_pytree(position)`` order.
+    dim
+        Total number of unconstrained dimensions.
+    prior_sites, likelihood_sites
+        Names of the model sites assigned to each side (Jacobian sites are
+        listed on the prior side under their ``_{name}_log_det`` names).
+    """
+
+    logprior_fn: Callable[[Position], jax.Array]
+    loglikelihood_fn: Callable[[Position], jax.Array]
+    sample_prior: Callable[[jax.Array, int], Position]
+    constrain: Callable[[Position], dict[str, jax.Array]]
+    prototype: Position
+    site_slices: dict[str, slice]
+    dim: int
+    prior_sites: tuple[str, ...]
+    likelihood_sites: tuple[str, ...]
+
+
+def _base_distribution(fn: Any) -> Any:
+    """Strip Independent / Expanded / Masked wrappers."""
+    while hasattr(fn, "base_dist"):
+        fn = fn.base_dist
+    return fn
+
+
+def _is_latent(site: dict) -> bool:
+    return site["type"] == "sample" and not site["is_observed"]
+
+
+def _role(site: dict, jacobian_sites: frozenset, prior_factor_sites: frozenset) -> str:
+    """Which side of the tempering split a ``sample``-type site belongs to."""
+    name = site["name"]
+    if name in jacobian_sites or not site["is_observed"]:
+        return "prior"
+    if name in prior_factor_sites or site["infer"].get("smc_role") == "prior":
+        return "prior"
+    return "likelihood"
+
+
+def compile_model(
+    model: Callable,
+    model_args: tuple = (),
+    model_kwargs: dict | None = None,
+    *,
+    prior_factor_sites: tuple[str, ...] = (),
+    rng_key: jax.Array | None = None,
+) -> CompiledModel:
+    """Split a NumPyro model into prior and likelihood in unconstrained space.
+
+    Site classification
+    -------------------
+    - **Prior:** latent (unobserved) ``sample`` sites, and the Jacobian terms of
+      their support transforms. NumPyro records those Jacobians as *observed*
+      factor sites named ``_{name}_log_det``; they are matched by name against
+      the model's latent sites and always kept on the prior side.
+    - **Likelihood:** observed ``sample`` sites and ``numpyro.factor`` sites.
+    - **Override:** an observed site goes to the prior side if its name is in
+      ``prior_factor_sites`` or it was created with
+      ``infer={"smc_role": "prior"}``. Such a prior cannot be sampled directly,
+      so ``sample_prior`` raises for these models.
+
+    The split is only meaningful if the model's sample sites really are its
+    prior. A model that samples one placeholder site and puts the true prior
+    inside a ``numpyro.factor`` together with the likelihood will have its prior
+    treated as likelihood; this cannot be detected here.
+
+    Non-finite likelihoods
+    ----------------------
+    ``loglikelihood_fn`` replaces NaN and ±inf by a large finite negative
+    number. Tempering multiplies the log likelihood by ``lambda`` in ``[0, 1]``,
+    and ``0 * -inf`` is NaN. Gradients at such points may still be NaN;
+    samplers must treat them as rejections.
+
+    Parameters
+    ----------
+    model
+        A NumPyro model with static structure and continuous latent sites.
+    model_args, model_kwargs
+        Arguments the model is called with (including observed data).
+    prior_factor_sites
+        Names of observed/factor sites to assign to the prior side.
+    rng_key
+        Key used only to find one valid position (the ``prototype``).
+    """
+    model_kwargs = {} if model_kwargs is None else model_kwargs
+    rng_key = jax.random.key(0) if rng_key is None else rng_key
+    prior_factor_sites_ = frozenset(prior_factor_sites)
+
+    model_info = initialize_model(
+        rng_key, model, model_args=model_args, model_kwargs=model_kwargs
+    )
+    model_trace = model_info.model_trace
+    prototype = dict(model_info.param_info.z)
+
+    latent_sites = {k: s for k, s in model_trace.items() if _is_latent(s)}
+    if not latent_sites:
+        raise ValueError("The model has no latent sample sites.")
+
+    discrete = [k for k, s in latent_sites.items() if s["fn"].support.is_discrete]
+    if discrete:
+        raise ValueError(
+            f"Discrete latent sites are not supported: {discrete}. "
+            "Marginalise them out of the model first."
+        )
+
+    unknown = prior_factor_sites_ - {
+        k for k, s in model_trace.items() if s["type"] == "sample" and s["is_observed"]
+    }
+    if unknown:
+        raise ValueError(
+            f"prior_factor_sites {sorted(unknown)} are not observed or factor "
+            "sites of the model."
+        )
+
+    latent_names = tuple(latent_sites)
+    jacobian_sites = frozenset(jacobian_site_name(k) for k in latent_names)
+    clash = jacobian_sites & set(model_trace)
+    if clash:
+        raise ValueError(
+            f"Model site names {sorted(clash)} collide with the names NumPyro "
+            "uses for Jacobian terms; rename them."
+        )
+
+    # ---- densities -------------------------------------------------------
+
+    def split_log_probs(position: Position) -> tuple[Any, Any, list, list]:
+        substituted = handlers.substitute(
+            model, substitute_fn=partial(unconstrain_reparam, position)
+        )
+        log_probs, tr = compute_log_probs(substituted, model_args, model_kwargs, {})
+        prior, likelihood = 0.0, 0.0
+        prior_names, likelihood_names = [], []
+        for name, log_prob in log_probs.items():
+            if _role(tr[name], jacobian_sites, prior_factor_sites_) == "prior":
+                prior = prior + log_prob
+                prior_names.append(name)
+            else:
+                likelihood = likelihood + log_prob
+                likelihood_names.append(name)
+        return prior, likelihood, prior_names, likelihood_names
+
+    def logprior_fn(position: Position) -> jax.Array:
+        return jnp.asarray(split_log_probs(position)[0])
+
+    def loglikelihood_fn(position: Position) -> jax.Array:
+        value = jnp.asarray(split_log_probs(position)[1])
+        if not jnp.issubdtype(value.dtype, jnp.floating):
+            value = value.astype(jnp.result_type(float))
+        floor = -1e-6 * jnp.finfo(value.dtype).max
+        return jnp.where(jnp.isfinite(value), value, floor)
+
+    _, _, prior_sites, likelihood_sites = split_log_probs(prototype)
+
+    # ---- prior draws -----------------------------------------------------
+
+    not_samplable = []
+    for name, site in latent_sites.items():
+        if isinstance(_base_distribution(site["fn"]), dist.ImproperUniform):
+            not_samplable.append(f"'{name}' has an improper prior")
+    for name in prior_sites:
+        if name not in jacobian_sites and name not in latent_sites:
+            not_samplable.append(f"'{name}' is a factor assigned to the prior")
+
+    def sample_prior(rng_key: jax.Array, num_samples: int) -> Position:
+        if not_samplable:
+            raise ValueError(
+                "The prior cannot be sampled directly: "
+                + "; ".join(not_samplable)
+                + ". Supply initial particles and a reference density instead."
+            )
+        predictive = Predictive(
+            model,
+            num_samples=num_samples,
+            return_sites=list(latent_names),
+            parallel=True,
+        )
+        constrained = predictive(rng_key, *model_args, **model_kwargs)
+        return jax.vmap(
+            lambda params: unconstrain_fn(model, model_args, model_kwargs, params)
+        )(constrained)
+
+    # ---- back to constrained space ---------------------------------------
+
+    def constrain(positions: Position) -> dict[str, jax.Array]:
+        return constrain_fn(
+            model,
+            model_args,
+            model_kwargs,
+            positions,
+            return_deterministic=True,
+            batch_ndims=1,
+        )
+
+    # ---- layout in ravel order (dict pytrees flatten in sorted-key order) -
+
+    site_slices, offset = {}, 0
+    for name in sorted(prototype):
+        size = int(np.prod(jnp.shape(prototype[name]), dtype=int))
+        site_slices[name] = slice(offset, offset + size)
+        offset += size
+
+    return CompiledModel(
+        logprior_fn=logprior_fn,
+        loglikelihood_fn=loglikelihood_fn,
+        sample_prior=sample_prior,
+        constrain=constrain,
+        prototype=prototype,
+        site_slices=site_slices,
+        dim=offset,
+        prior_sites=tuple(prior_sites),
+        likelihood_sites=tuple(likelihood_sites),
+    )
