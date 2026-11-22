@@ -19,7 +19,7 @@ from numpyro_blackjax_samplers.kernels import (
 )
 from numpyro_blackjax_samplers.results import PersistentSMCResult
 from numpyro_blackjax_samplers.smc import persistent_step
-from numpyro_blackjax_samplers.smc._init import initial_particles
+from numpyro_blackjax_samplers._init import initial_particles
 from numpyro_blackjax_samplers.smc.tempered import _compile
 
 __all__ = ["PersistentSMC"]

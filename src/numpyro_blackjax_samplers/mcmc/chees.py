@@ -1,0 +1,172 @@
+"""ChEES-HMC: ensemble-tuned HMC with a jittered trajectory length."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import blackjax
+import jax
+import jax.numpy as jnp
+import optax
+from blackjax.adaptation.base import get_filter_adapt_info_fn
+
+from numpyro_blackjax_samplers.mcmc._run import (
+    compile_for_mcmc,
+    sample_chains,
+    starting_positions,
+)
+from numpyro_blackjax_samplers.results import MCMCResult
+
+__all__ = ["ChEES"]
+
+
+class ChEES:
+    """ChEES-HMC (Hoffman, Radul & Sountsov 2021) on a NumPyro model.
+
+    Many chains run in lockstep. During warmup the step size is tuned by dual
+    averaging to a target acceptance rate and the trajectory length by
+    maximising the ChEES criterion across chains; each transition uses a
+    jittered fraction of that length. Every chain does the same number of
+    leapfrog steps per transition, so vectorising the chains wastes no work
+    (unlike NUTS). Sampling then continues with the tuned parameters fixed.
+    Wraps :func:`blackjax.chees_adaptation` and :func:`blackjax.dynamic_hmc`.
+
+    Parameters
+    ----------
+    model
+        A NumPyro model with continuous latent sites.
+    num_chains
+        Chains run together; the adaptation pools them.
+    num_warmup, num_samples
+        Warmup transitions, and draws kept per chain after warmup.
+    thinning
+        Transitions per kept draw.
+    initial_step_size
+        Starting step size for dual averaging.
+    learning_rate
+        Adam learning rate for the trajectory length (the paper's 0.025).
+    target_acceptance_rate
+        Dual-averaging target.
+    mass_matrix
+        ``"diagonal"`` (default): a diagonal inverse mass matrix estimated
+        from all chains over the second half of warmup, plus Blackjax's
+        trajectory-length floor for directions it cannot remove. ``None``:
+        identity, as in the paper.
+    jitter_amount
+        Fraction of the trajectory length that is jittered.
+    max_leapfrog_steps
+        Upper bound on leapfrog steps per transition.
+    decay_rate
+        Weight of recent iterations in the moving averages of the tuned values.
+    init
+        Where the chains start. ``"uniform"`` (default): uniform in ``(-2, 2)``
+        in unconstrained space, NumPyro's default for NUTS; spread out enough
+        for ``r_hat`` to mean something, without the far tails of a broad
+        prior. ``"prior"``: prior draws (more dispersed; MEADS's step-size
+        heuristic can collapse when the prior is much wider than the
+        posterior). Or draws from a previous result (SMC or MCMC) or a dict of
+        unconstrained positions with leaves ``(n, ...)``.
+    prior_factor_sites
+        Factor sites that belong to the prior (see :func:`compile_model`).
+    """
+
+    def __init__(
+        self,
+        model: Callable,
+        *,
+        num_chains: int = 128,
+        num_warmup: int = 1000,
+        num_samples: int = 1000,
+        thinning: int = 1,
+        initial_step_size: float = 0.1,
+        learning_rate: float = 0.025,
+        target_acceptance_rate: float = 0.651,
+        mass_matrix: str | None = "diagonal",
+        jitter_amount: float = 1.0,
+        max_leapfrog_steps: int = 1000,
+        decay_rate: float = 0.5,
+        init: Any = "uniform",
+        prior_factor_sites: tuple[str, ...] = (),
+    ):
+        if mass_matrix not in (None, "diagonal"):
+            raise ValueError("mass_matrix must be 'diagonal' or None.")
+        if num_chains < 2:
+            raise ValueError("ChEES adapts across chains; use num_chains >= 2.")
+        self.model = model
+        self.num_chains = num_chains
+        self.num_warmup = num_warmup
+        self.num_samples = num_samples
+        self.thinning = thinning
+        self.initial_step_size = initial_step_size
+        self.learning_rate = learning_rate
+        self.target_acceptance_rate = target_acceptance_rate
+        self.mass_matrix = mass_matrix
+        self.jitter_amount = jitter_amount
+        self.max_leapfrog_steps = max_leapfrog_steps
+        self.decay_rate = decay_rate
+        self.init = init
+        self.prior_factor_sites = tuple(prior_factor_sites)
+
+    def run(self, rng_key: jax.Array, *model_args, **model_kwargs) -> MCMCResult:
+        """Warm up and sample. ``model_args`` / ``model_kwargs`` go to the model."""
+        compiled, logdensity_fn = compile_for_mcmc(
+            self.model, model_args, model_kwargs, self.prior_factor_sites
+        )
+        init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
+        positions = starting_positions(compiled, self.init, init_key, self.num_chains)
+
+        warmup = blackjax.chees_adaptation(
+            logdensity_fn,
+            self.num_chains,
+            jitter_amount=self.jitter_amount,
+            target_acceptance_rate=self.target_acceptance_rate,
+            decay_rate=self.decay_rate,
+            max_leapfrog_steps=self.max_leapfrog_steps,
+            mass_matrix_estimation=self.mass_matrix,
+            adaptation_info_fn=get_filter_adapt_info_fn(
+                info_keys={"acceptance_rate"}, adapt_state_keys={"step_size"}
+            ),
+        )
+
+        @jax.jit
+        def run(warmup_key, sample_key, positions):
+            (states, parameters), info = warmup.run(
+                warmup_key,
+                positions,
+                self.initial_step_size,
+                optax.adam(self.learning_rate),
+                self.num_warmup,
+                max_sampling_steps=self.num_samples * self.thinning,
+            )
+            kernel = blackjax.dynamic_hmc(logdensity_fn, **parameters)
+            _, draws = sample_chains(
+                sample_key, kernel.step, states, self.num_samples, self.thinning
+            )
+            (num_leapfrog_steps,) = parameters["integration_steps_params"]
+            tuned = {
+                "step_size": parameters["step_size"],
+                "inverse_mass_matrix": parameters["inverse_mass_matrix"],
+                "num_leapfrog_steps": num_leapfrog_steps,
+                "trajectory_length": num_leapfrog_steps * parameters["step_size"],
+            }
+            warmup_info = (
+                jnp.mean(info.info.acceptance_rate, axis=1),
+                info.adaptation_state.step_size,
+            )
+            return tuned, warmup_info, draws
+
+        tuned, (warmup_accept, warmup_step_size), draws = run(
+            warmup_key, sample_key, positions
+        )
+        positions, accept, divergent, steps = draws
+        return MCMCResult(
+            positions=positions,
+            acceptance_rate=accept,
+            is_divergent=divergent,
+            num_integration_steps=steps,
+            parameters=tuned,
+            warmup_acceptance_rate=warmup_accept,
+            warmup_step_size=warmup_step_size,
+            _constrain=compiled.constrain,
+        )

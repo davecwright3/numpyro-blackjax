@@ -1,4 +1,4 @@
-"""Starting particles for a run that does not start from the prior."""
+"""Starting positions for a run that does not start from the prior."""
 
 from __future__ import annotations
 
@@ -7,7 +7,11 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 
-from numpyro_blackjax_samplers.results import PersistentSMCResult, TemperedSMCResult
+from numpyro_blackjax_samplers.results import (
+    MCMCResult,
+    PersistentSMCResult,
+    TemperedSMCResult,
+)
 
 
 def _pools(init: Any, rng_key: jax.Array) -> list:
@@ -19,11 +23,15 @@ def _pools(init: Any, rng_key: jax.Array) -> list:
             init.resampled_positions(r, rng_key=jax.random.fold_in(rng_key, r))
             for r in range(init.num_runs)
         ]
+    if isinstance(init, MCMCResult):
+        # all draws of all chains, pooled
+        return [jax.tree.map(lambda x: x.reshape((-1,) + x.shape[2:]), init.positions)]
     if isinstance(init, dict):
         return [init]
     raise TypeError(
-        "init must be a TemperedSMCResult, a PersistentSMCResult, or a dict of "
-        "unconstrained particles keyed by site with leaves (num_particles, ...)."
+        "init must be a TemperedSMCResult, a PersistentSMCResult, an MCMCResult, "
+        "or a dict of unconstrained positions keyed by site with leaves "
+        "(num_particles, ...)."
     )
 
 

@@ -10,7 +10,7 @@ import jax
 import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 
-__all__ = ["PersistentSMCResult", "TemperedSMCResult"]
+__all__ = ["MCMCResult", "PersistentSMCResult", "TemperedSMCResult"]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -226,3 +226,90 @@ class PersistentSMCResult:
         # carries no information about the stored rows
         idx = jax.random.permutation(jax.random.fold_in(rng_key, 1), idx)
         return jax.tree.map(lambda x: x[idx], positions)
+
+
+@dataclasses.dataclass(frozen=True)
+class MCMCResult:
+    """Output of an ensemble MCMC sampler (:class:`~numpyro_blackjax_samplers.ChEES`,
+    :class:`~numpyro_blackjax_samplers.MEADS`).
+
+    Per-draw arrays have shape ``(num_chains, num_samples)``; with thinning,
+    one draw summarises ``thinning`` transitions.
+
+    Attributes
+    ----------
+    positions
+        Draws in unconstrained space, keyed by site, with leaves of shape
+        ``(num_chains, num_samples, ...)``.
+    acceptance_rate
+        Mean Metropolis acceptance probability of the transitions behind each
+        draw.
+    is_divergent
+        True if any transition behind the draw was divergent.
+    num_integration_steps
+        Leapfrog steps (gradient evaluations) spent on each draw.
+    parameters
+        The tuned kernel parameters returned by the warmup (step size,
+        trajectory length or damping, metric).
+    warmup_acceptance_rate
+        Mean acceptance probability over chains at each warmup step.
+    warmup_step_size
+        Step size at each warmup step (MEADS: mean over folds).
+    """
+
+    positions: Any
+    acceptance_rate: jax.Array
+    is_divergent: jax.Array
+    num_integration_steps: jax.Array
+    parameters: dict
+    warmup_acceptance_rate: jax.Array
+    warmup_step_size: jax.Array
+    _constrain: Callable = dataclasses.field(repr=False)
+
+    @property
+    def num_chains(self) -> int:
+        return self.acceptance_rate.shape[0]
+
+    @property
+    def num_samples(self) -> int:
+        return self.acceptance_rate.shape[1]
+
+    @property
+    def num_divergent(self) -> jax.Array:
+        return jnp.sum(self.is_divergent)
+
+    def get_samples(self, group_by_chain: bool = False) -> dict[str, jax.Array]:
+        """Draws in constrained space, including deterministic sites.
+
+        Leaves have shape ``(num_chains * num_samples, ...)``, or
+        ``(num_chains, num_samples, ...)`` with ``group_by_chain=True``. The
+        flat form can be passed to
+        ``numpyro.infer.Predictive(model, posterior_samples=...)``.
+        """
+        flat = jax.tree.map(lambda x: x.reshape((-1,) + x.shape[2:]), self.positions)
+        samples = self._constrain(flat)
+        if not group_by_chain:
+            return samples
+        shape = (self.num_chains, self.num_samples)
+        return jax.tree.map(lambda x: x.reshape(shape + x.shape[1:]), samples)
+
+    def summary(self, sites=None, prob: float = 0.9) -> dict:
+        """``numpyro.diagnostics.summary`` of the constrained draws (mean, sd,
+        quantiles, split-chain effective sample size ``n_eff`` and
+        ``r_hat``), optionally restricted to ``sites``."""
+        from numpyro.diagnostics import summary
+
+        samples = self.get_samples(group_by_chain=True)
+        if sites is not None:
+            samples = {k: samples[k] for k in sites}
+        return summary(samples, prob=prob, group_by_chain=True)
+
+    def print_summary(self, sites=None, prob: float = 0.9) -> None:
+        """Print the summary table, as ``numpyro.infer.MCMC.print_summary``."""
+        from numpyro.diagnostics import print_summary
+
+        samples = self.get_samples(group_by_chain=True)
+        if sites is not None:
+            samples = {k: samples[k] for k in sites}
+        print_summary(samples, prob=prob, group_by_chain=True)
+        print(f"Number of divergences: {int(self.num_divergent)}")
