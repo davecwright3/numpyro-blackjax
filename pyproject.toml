@@ -30,6 +30,15 @@ pytest = ">=8"
 [tool.pixi.tasks]
 test = "pytest"
 
+# Phase 6 example only. Discovery itself is not installed (it pins jax~=0.4);
+# examples/cw_discovery.py imports it from a checkout, see DISCOVERY_PATH there.
+[tool.pixi.feature.examples.dependencies]
+pandas = "*"
+pyarrow = "*"
+
+[tool.pixi.environments]
+examples = ["examples"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

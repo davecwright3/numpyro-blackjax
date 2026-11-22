@@ -99,5 +99,5 @@ estimate is much less noisy than the difference of two separate evidences.
 | ``.../geometry.py``, ``kernels.py``, ``gmm.py`` | metrics, HMC mutation, global move |
 | ``.../smc/`` | tempered and persistent SMC steps and runners |
 | ``benchmarks/`` | Phase 4 multimodal benchmarks; results in ``benchmarks/results/`` |
-| ``examples/cw_discovery.py`` | CW search with Discovery (``pixi run -e examples``) |
+| ``examples/cw_discovery.py`` | CW search with Discovery, decentered coefficient likelihood by default (``pixi run -e examples``) |
 | ``tempered_smc_numpyro_plan_v2.md`` | design decisions and status |

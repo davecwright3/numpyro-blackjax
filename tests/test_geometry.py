@@ -125,8 +125,11 @@ def test_block_metric_is_dense_on_named_sites_only():
     cov = cov.at[0, 1].set(0.7).at[1, 0].set(0.7)  # correlation outside the block
     x, grads = gaussian_population(jax.random.key(7), cov, num=20000)
     position = {"a": jnp.zeros(2), "b": jnp.zeros(3), "c": jnp.zeros(())}
-    estimate = geometry.block(["b"]).bind(position)(x, grads)
-    assert estimate.shape == (6, 6)
+    low_rank = geometry.block(["b"]).bind(position)(x, grads)
+    assert low_rank.U.shape == (6, 3)
+    sigma = jnp.diag(low_rank.sigma)
+    estimate = sigma @ (jnp.eye(6) + low_rank.U @ jnp.diag(low_rank.lam - 1.0) @ low_rank.U.T) @ sigma
+    np.testing.assert_allclose(jnp.diag(estimate), geometry.fisher_diag(x, grads).at[2:5].set(jnp.diag(estimate)[2:5]), rtol=1e-10)
     np.testing.assert_allclose(estimate[2:5, 2:5], cov[2:5, 2:5], atol=0.05)
     off_block = np.ones((6, 6), bool)
     off_block[2:5, 2:5] = False

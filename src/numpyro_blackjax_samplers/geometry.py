@@ -15,6 +15,7 @@ from collections.abc import Callable
 import jax
 import jax.numpy as jnp
 import numpy as np
+from blackjax.mcmc.metrics import LowRankInverseMassMatrix
 from blackjax.adaptation.metric_estimators import (
     fisher_score_diagonal_from_moments,
     fisher_score_low_rank,
@@ -120,10 +121,15 @@ class BlockMetric:
             offset += size
         index = np.asarray(index, dtype=int)
 
-        def estimator(positions: jax.Array, grads: jax.Array) -> jax.Array:
-            diagonal = jnp.diag(self.diagonal(positions, grads))
+        def estimator(positions: jax.Array, grads: jax.Array) -> LowRankInverseMassMatrix:
+            variances = self.diagonal(positions, grads)
             block_ = dense(positions[:, index], grads[:, index])
-            return diagonal.at[np.ix_(index, index)].set(block_)
+            block_sd = jnp.sqrt(jnp.diag(block_))
+            sigma = jnp.sqrt(variances).at[index].set(block_sd)
+            correlation = block_ / jnp.outer(block_sd, block_sd)
+            lam, vectors = jnp.linalg.eigh(correlation)
+            U = jnp.zeros((positions.shape[1], index.size), positions.dtype).at[index].set(vectors)
+            return LowRankInverseMassMatrix(sigma=sigma, U=U, lam=jnp.maximum(lam, _TINY))
 
         return estimator
 
@@ -136,8 +142,10 @@ def block(sites, diagonal: str | MetricEstimator = "fisher_diag") -> BlockMetric
 
     For models where a few sites are strongly correlated with each other (for
     example the parameters of one signal) and the rest are close to
-    independent. The result is a ``(dim, dim)`` matrix whose off-block
-    entries are zero.
+    independent. The result is exactly that block matrix, written as a
+    Blackjax ``LowRankInverseMassMatrix`` whose rank is the block size, so
+    its cost is ``O(dim * block size)`` and it suits models with thousands
+    of dimensions. Needs float64.
     """
     return BlockMetric(sites, diagonal)
 
