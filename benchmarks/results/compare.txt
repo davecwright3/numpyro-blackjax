@@ -1,0 +1,42 @@
+== 2d-equal: weights [0.5 0.5], log Z -5.378
+  blackjax  w err -0.003 rms 0.022 (iid 0.011) | logZ err +0.009+-0.007 sd 0.029 | grads/particle 724 | steps 21.0 | 8s
+  tsmc      w err +0.002 rms 0.031 (iid 0.011) | logZ err +0.005+-0.008 sd 0.031 | grads/particle 243 | steps 16.1 | 4s
+  tsmc+gmm  w err +0.001 rms 0.011 (iid 0.011) | logZ err +0.004+-0.009 sd 0.035 | grads/particle 322 | steps 16.1 | 7s
+  ps        w err -0.001 rms 0.028 (iid 0.011) | logZ err +0.009+-0.008 sd 0.031 | grads/particle 164 | steps 10.0 | 15s
+  ps+gmm    w err +0.001 rms 0.008 (iid 0.011) | logZ err +0.014+-0.007 sd 0.026 | grads/particle 214 | steps 10.0 | 13s
+== 2d-80/20: weights [0.8 0.2], log Z -5.378
+  blackjax  w err -0.006 rms 0.015 (iid 0.009) | logZ err -0.003+-0.012 sd 0.047 | grads/particle 698 | steps 21.0 | 3s
+  tsmc      w err -0.003 rms 0.015 (iid 0.009) | logZ err -0.002+-0.008 sd 0.033 | grads/particle 258 | steps 17.0 | 3s
+  tsmc+gmm  w err +0.001 rms 0.007 (iid 0.009) | logZ err -0.002+-0.008 sd 0.031 | grads/particle 342 | steps 17.0 | 6s
+  ps        w err +0.003 rms 0.012 (iid 0.009) | logZ err +0.012+-0.014 sd 0.055 | grads/particle 158 | steps 10.0 | 11s
+  ps+gmm    w err +0.002 rms 0.010 (iid 0.009) | logZ err +0.007+-0.008 sd 0.031 | grads/particle 207 | steps 10.0 | 13s
+== 10d-equal: weights [0.5 0.5], log Z -25.611
+  blackjax  w err +0.003 rms 0.036 (iid 0.011) | logZ err +0.009+-0.015 sd 0.060 | grads/particle 1208 | steps 47.0 | 19s
+  tsmc      w err -0.000 rms 0.017 (iid 0.011) | logZ err +0.014+-0.019 sd 0.077 | grads/particle 642 | steps 41.0 | 10s
+  tsmc+gmm  w err -0.003 rms 0.007 (iid 0.011) | logZ err -0.005+-0.011 sd 0.045 | grads/particle 848 | steps 41.0 | 25s
+  ps        w err +0.008 rms 0.035 (iid 0.011) | logZ err -0.012+-0.016 sd 0.064 | grads/particle 480 | steps 30.0 | 47s
+  ps+gmm    w err -0.001 rms 0.011 (iid 0.011) | logZ err +0.009+-0.012 sd 0.049 | grads/particle 633 | steps 30.0 | 73s
+== 10d-80/20: weights [0.8 0.2], log Z -25.611
+  blackjax  w err +0.006 rms 0.026 (iid 0.009) | logZ err +0.008+-0.019 sd 0.076 | grads/particle 1173 | steps 47.0 | 25s
+  tsmc      w err +0.002 rms 0.016 (iid 0.009) | logZ err +0.026+-0.018 sd 0.071 | grads/particle 635 | steps 41.2 | 15s
+  tsmc+gmm  w err +0.003 rms 0.008 (iid 0.009) | logZ err -0.014+-0.009 sd 0.037 | grads/particle 848 | steps 41.5 | 38s
+  ps        w err -0.001 rms 0.013 (iid 0.009) | logZ err +0.032+-0.015 sd 0.061 | grads/particle 467 | steps 30.0 | 53s
+  ps+gmm    w err -0.002 rms 0.007 (iid 0.009) | logZ err -0.002+-0.013 sd 0.054 | grads/particle 619 | steps 30.0 | 88s
+== 2d-widths: weights [0.5 0.5], log Z -5.382
+  blackjax  w err +0.011 rms 0.088 (iid 0.011) | logZ err +0.041+-0.045 sd 0.178 | grads/particle 263 | steps 16.0 | 3s
+  tsmc      w err -0.026 rms 0.070 (iid 0.011) | logZ err -0.022+-0.028 sd 0.111 | grads/particle 188 | steps 13.0 | 4s
+  tsmc+gmm  w err -0.001 rms 0.011 (iid 0.011) | logZ err -0.003+-0.006 sd 0.025 | grads/particle 258 | steps 13.0 | 6s
+  ps        w err -0.000 rms 0.041 (iid 0.011) | logZ err +0.013+-0.025 sd 0.099 | grads/particle 125 | steps 8.0 | 13s
+  ps+gmm    w err +0.007 rms 0.014 (iid 0.011) | logZ err +0.004+-0.005 sd 0.021 | grads/particle 166 | steps 8.0 | 16s
+== 10d-widths: weights [0.5 0.5], log Z -25.616
+  blackjax  w err -0.137 rms 0.214 (iid 0.011) | logZ err -0.225+-0.075 sd 0.302 | grads/particle 672 | steps 42.2 | 18s
+  tsmc      w err -0.017 rms 0.084 (iid 0.011) | logZ err -0.024+-0.046 sd 0.184 | grads/particle 503 | steps 38.0 | 12s
+  tsmc+gmm  w err +0.002 rms 0.011 (iid 0.011) | logZ err -0.004+-0.008 sd 0.032 | grads/particle 692 | steps 38.0 | 30s
+  ps        w err +0.010 rms 0.090 (iid 0.011) | logZ err +0.047+-0.051 sd 0.204 | grads/particle 370 | steps 27.4 | 57s
+  ps+gmm    w err -0.001 rms 0.008 (iid 0.011) | logZ err +0.005+-0.010 sd 0.042 | grads/particle 510 | steps 27.5 | 67s
+== 10d-widths-3x: weights [0.5 0.5], log Z -25.641
+  blackjax  w err -0.500 rms 0.500 (iid 0.011) | logZ err -0.699+-0.013 sd 0.050 | grads/particle 399 | steps 32.0 | 11s
+  tsmc      w err -0.500 rms 0.500 (iid 0.011) | logZ err -0.693+-0.007 sd 0.029 | grads/particle 308 | steps 28.0 | 9s
+  tsmc+gmm  w err -0.500 rms 0.500 (iid 0.011) | logZ err -0.700+-0.007 sd 0.030 | grads/particle 447 | steps 28.0 | 23s
+  ps        w err -0.500 rms 0.500 (iid 0.011) | logZ err -0.687+-0.010 sd 0.039 | grads/particle 216 | steps 20.0 | 41s
+  ps+gmm    w err -0.500 rms 0.500 (iid 0.011) | logZ err -0.684+-0.013 sd 0.051 | grads/particle 315 | steps 20.0 | 49s

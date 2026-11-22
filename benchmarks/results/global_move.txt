@@ -1,0 +1,21 @@
+== 2d-equal: weights [0.5 0.5]
+  hmc      w err +0.002 rms 0.031 (iid 0.011) | logZ err +0.005+-0.008 sd 0.031 | grads/particle 243 | steps 16.1 | 8s
+  hmc+gmm  w err +0.001 rms 0.011 (iid 0.011) | logZ err +0.004+-0.009 sd 0.035 | grads/particle 242 | steps 16.1 | gmm acc first/mid/last 0.93/0.91/0.90 | 7s
+== 2d-80/20: weights [0.8 0.2]
+  hmc      w err -0.003 rms 0.015 (iid 0.009) | logZ err -0.002+-0.008 sd 0.033 | grads/particle 258 | steps 17.0 | 4s
+  hmc+gmm  w err +0.001 rms 0.007 (iid 0.009) | logZ err -0.002+-0.008 sd 0.031 | grads/particle 257 | steps 17.0 | gmm acc first/mid/last 0.93/0.91/0.91 | 8s
+== 10d-equal: weights [0.5 0.5]
+  hmc      w err -0.000 rms 0.017 (iid 0.011) | logZ err +0.014+-0.019 sd 0.077 | grads/particle 642 | steps 41.0 | 13s
+  hmc+gmm  w err -0.003 rms 0.007 (iid 0.011) | logZ err -0.005+-0.011 sd 0.045 | grads/particle 643 | steps 41.0 | gmm acc first/mid/last 0.68/0.67/0.68 | 37s
+== 10d-80/20: weights [0.8 0.2]
+  hmc      w err +0.002 rms 0.016 (iid 0.009) | logZ err +0.026+-0.018 sd 0.071 | grads/particle 635 | steps 41.2 | 13s
+  hmc+gmm  w err +0.003 rms 0.008 (iid 0.009) | logZ err -0.014+-0.009 sd 0.037 | grads/particle 640 | steps 41.5 | gmm acc first/mid/last 0.68/0.66/0.70 | 31s
+== 2d-widths: weights [0.5 0.5]
+  hmc      w err -0.026 rms 0.070 (iid 0.011) | logZ err -0.022+-0.028 sd 0.111 | grads/particle 188 | steps 13.0 | 3s
+  hmc+gmm  w err -0.001 rms 0.011 (iid 0.011) | logZ err -0.003+-0.006 sd 0.025 | grads/particle 192 | steps 13.0 | gmm acc first/mid/last 0.92/0.94/0.94 | 15s
+== 10d-widths: weights [0.5 0.5]
+  hmc      w err -0.017 rms 0.084 (iid 0.011) | logZ err -0.024+-0.046 sd 0.184 | grads/particle 503 | steps 38.0 | 31s
+  hmc+gmm  w err +0.002 rms 0.011 (iid 0.011) | logZ err -0.004+-0.008 sd 0.032 | grads/particle 502 | steps 38.0 | gmm acc first/mid/last 0.66/0.66/0.71 | 73s
+== 10d-widths-3x: weights [0.5 0.5]
+  hmc      w err -0.500 rms 0.500 (iid 0.011) | logZ err -0.693+-0.007 sd 0.029 | grads/particle 308 | steps 28.0 | 9s
+  hmc+gmm  w err -0.500 rms 0.500 (iid 0.011) | logZ err -0.700+-0.007 sd 0.030 | grads/particle 307 | steps 28.0 | gmm acc first/mid/last 0.66/0.66/0.69 | 21s

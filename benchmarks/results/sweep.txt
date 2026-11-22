@@ -1,0 +1,11 @@
+== 10d-equal, fisher_diag
+  target_ess=0.5         w err +0.027 rms 0.056 (iid 0.011) | logZ err +0.014+-0.025 sd 0.101 | grads/particle 247 | steps 15.0 | rms/iid 5.0
+  target_ess=0.7         w err -0.019 rms 0.035 (iid 0.011) | logZ err -0.009+-0.018 sd 0.072 | grads/particle 338 | steps 21.1 | rms/iid 3.1
+  target_ess=0.9         w err -0.000 rms 0.017 (iid 0.011) | logZ err +0.014+-0.019 sd 0.077 | grads/particle 642 | steps 41.0 | rms/iid 1.5
+  target_ess=0.97        w err -0.008 rms 0.026 (iid 0.011) | logZ err +0.021+-0.010 sd 0.041 | grads/particle 1229 | steps 79.0 | rms/iid 2.3
+  target_ess=0.99        w err +0.004 rms 0.031 (iid 0.011) | logZ err +0.002+-0.008 sd 0.031 | grads/particle 2158 | steps 139.5 | rms/iid 2.8
+  num_particles=500      w err -0.019 rms 0.055 (iid 0.022) | logZ err +0.008+-0.037 sd 0.146 | grads/particle 648 | steps 41.1 | rms/iid 2.5
+  num_particles=8000     w err +0.001 rms 0.021 (iid 0.006) | logZ err +0.002+-0.007 sd 0.026 | grads/particle 641 | steps 41.0 | rms/iid 3.7
+  num_mcmc_steps=1       w err -0.007 rms 0.061 (iid 0.011) | logZ err -0.040+-0.027 sd 0.108 | grads/particle 128 | steps 41.1 | rms/iid 5.5
+  num_mcmc_steps=2       w err +0.001 rms 0.034 (iid 0.011) | logZ err +0.013+-0.020 sd 0.079 | grads/particle 256 | steps 41.0 | rms/iid 3.0
+  num_mcmc_steps=20      w err +0.008 rms 0.026 (iid 0.011) | logZ err -0.015+-0.012 sd 0.047 | grads/particle 2570 | steps 41.1 | rms/iid 2.3

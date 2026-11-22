@@ -117,3 +117,35 @@ def test_low_rank_metric_runs():
     x = result.get_samples()["x"]
     assert not bool(result.reached_max_steps[0])
     np.testing.assert_allclose(x.std(0), 1.0, rtol=0.1)
+
+
+def test_block_metric_is_dense_on_named_sites_only():
+    # ravel order is sorted by site: a (2,), b (3,), c (1,)
+    cov = jnp.eye(6).at[2:5, 2:5].set(jnp.array([[1.0, 0.8, 0.5], [0.8, 1.0, 0.3], [0.5, 0.3, 1.0]]))
+    cov = cov.at[0, 1].set(0.7).at[1, 0].set(0.7)  # correlation outside the block
+    x, grads = gaussian_population(jax.random.key(7), cov, num=20000)
+    position = {"a": jnp.zeros(2), "b": jnp.zeros(3), "c": jnp.zeros(())}
+    estimate = geometry.block(["b"]).bind(position)(x, grads)
+    assert estimate.shape == (6, 6)
+    np.testing.assert_allclose(estimate[2:5, 2:5], cov[2:5, 2:5], atol=0.05)
+    off_block = np.ones((6, 6), bool)
+    off_block[2:5, 2:5] = False
+    off_block[np.diag_indices(6)] = False
+    assert np.all(np.asarray(estimate)[off_block] == 0.0)
+    with pytest.raises(ValueError, match="unknown sites"):
+        geometry.block(["z"]).bind(position)
+
+
+def test_block_metric_runs_in_smc():
+    def model():
+        a = numpyro.sample("a", dist.Normal(0.0, 1.0).expand([2]).to_event(1))
+        b = numpyro.sample("b", dist.Normal(0.0, 1.0).expand([2]).to_event(1))
+        numpyro.sample("y", dist.Normal(a.sum() + b, 0.2).to_event(1), obs=jnp.array([0.5, 1.0]))
+
+    result = TemperedSMC(
+        model,
+        num_particles=500,
+        mutation=hmc_mutation(geometry.block(["a"])),
+        num_independent_runs=2,
+    ).run(jax.random.key(8))
+    assert bool(jnp.all(jnp.isfinite(result.log_Z)))

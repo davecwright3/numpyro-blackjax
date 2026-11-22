@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Callable
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import jax
 import jax.numpy as jnp
 
-from numpyro_blackjax_samplers.kernels import Mutation, hmc_mutation
-from numpyro_blackjax_samplers.model import compile_model
+from numpyro_blackjax_samplers.kernels import (
+    GlobalMove,
+    Mutation,
+    hmc_mutation,
+    resolve_global_move,
+)
+from numpyro_blackjax_samplers.model import compile_model, compile_path
 from numpyro_blackjax_samplers.results import TemperedSMCResult
 from numpyro_blackjax_samplers.smc import step
+from numpyro_blackjax_samplers.smc._init import initial_particles
 
 __all__ = ["TemperedSMC"]
 
@@ -25,6 +31,26 @@ class _History(NamedTuple):
     step_size: jax.Array
     num_integration_steps: jax.Array
     num_divergent: jax.Array
+    global_acceptance_rate: jax.Array
+
+
+def _compile(sampler, model_args, model_kwargs):
+    """The model, or the path from ``sampler.reference`` to it."""
+    if sampler.reference is None:
+        return compile_model(
+            sampler.model,
+            model_args,
+            model_kwargs,
+            prior_factor_sites=sampler.prior_factor_sites,
+        )
+    return compile_path(
+        sampler.model,
+        sampler.reference,
+        model_args,
+        model_kwargs,
+        sampler.reference_args,
+        sampler.reference_kwargs,
+    )
 
 
 class TemperedSMC:
@@ -51,6 +77,16 @@ class TemperedSMC:
         is given.
     num_mcmc_steps
         HMC sweeps per temperature. Ignored if ``mutation`` is given.
+    global_move
+        ``"auto"`` (default), ``None``, or a
+        :func:`~numpyro_blackjax_samplers.kernels.gmm_move`. The global move is
+        an independence Metropolis-Hastings step with a Gaussian-mixture
+        proposal fitted to the particles; it moves particles between modes and
+        so corrects mode weights, which HMC and resampling cannot. ``"auto"``
+        uses it over all sites when the model has at most 32 unconstrained
+        dimensions and leaves it off otherwise; for larger models pass
+        ``gmm_move(sites=[...])`` naming the few multimodal sites. Ignored if
+        ``mutation`` is given.
     mutation
         A fully configured :class:`~numpyro_blackjax_samplers.kernels.Mutation`,
         e.g. from :func:`~numpyro_blackjax_samplers.kernels.hmc_mutation`.
@@ -68,6 +104,20 @@ class TemperedSMC:
         bound peak memory.
     prior_factor_sites
         Names of factor sites that belong to the prior, not the likelihood.
+    reference
+        A NumPyro model to temper *from*: the run goes from the reference
+        posterior to the model's posterior, and ``log_Z`` estimates
+        ``log(Z_model / Z_reference)``, a log Bayes factor. Both models must
+        have the same latent sites and supports (see
+        :func:`~numpyro_blackjax_samplers.model.compile_path`). Requires
+        ``init``.
+    reference_args, reference_kwargs
+        Arguments for the reference model; default to the model's.
+    init
+        Draws from the reference posterior to start from: a previous run's
+        result (one set per run if the replicate counts match, so replicates
+        stay independent) or a dict of unconstrained particles with leaves
+        ``(num_particles, ...)``.
     """
 
     def __init__(
@@ -77,44 +127,60 @@ class TemperedSMC:
         num_particles: int = 4096,
         metric: str | Callable = "fisher_diag",
         num_mcmc_steps: int = 5,
+        global_move: str | GlobalMove | None = "auto",
         mutation: Mutation | None = None,
         target_ess: float = 0.9,
         max_steps: int = 500,
         num_independent_runs: int = 1,
         batch_size: int = 0,
         prior_factor_sites: tuple[str, ...] = (),
+        reference: Callable | None = None,
+        reference_args: tuple | None = None,
+        reference_kwargs: dict | None = None,
+        init: Any = None,
     ):
+        if (reference is None) != (init is None):
+            raise ValueError("reference and init must be given together.")
         if not 0.0 < target_ess < 1.0:
             raise ValueError("target_ess must be strictly between 0 and 1.")
         self.model = model
         self.num_particles = num_particles
-        self.mutation = (
-            hmc_mutation(metric, num_mcmc_steps=num_mcmc_steps)
-            if mutation is None
-            else mutation
-        )
+        self.metric = metric
+        self.num_mcmc_steps = num_mcmc_steps
+        self.global_move = global_move
+        self.mutation = mutation
+        resolve_global_move(global_move, 0)  # validate early
         self.target_ess = target_ess
         self.max_steps = max_steps
         self.num_independent_runs = num_independent_runs
         self.batch_size = batch_size
         self.prior_factor_sites = tuple(prior_factor_sites)
+        self.reference = reference
+        self.reference_args = reference_args
+        self.reference_kwargs = reference_kwargs
+        self.init = init
 
     def run(self, rng_key: jax.Array, *model_args, **model_kwargs) -> TemperedSMCResult:
         """Run the sampler. ``model_args`` / ``model_kwargs`` go to the model."""
-        compiled = compile_model(
-            self.model,
-            model_args,
-            model_kwargs,
-            prior_factor_sites=self.prior_factor_sites,
-        )
+        compiled = _compile(self, model_args, model_kwargs)
         num_runs, num_particles = self.num_independent_runs, self.num_particles
-        max_steps, batch_size, mutation = self.max_steps, self.batch_size, self.mutation
+        max_steps, batch_size = self.max_steps, self.batch_size
+        mutation = self.mutation
+        if mutation is None:
+            mutation = hmc_mutation(
+                self.metric,
+                num_mcmc_steps=self.num_mcmc_steps,
+                global_move=resolve_global_move(self.global_move, compiled.dim),
+            )
 
         prior_key, run_key = jax.random.split(rng_key)
-        particles = compiled.sample_prior(prior_key, num_runs * num_particles)
-        particles = jax.tree.map(
-            lambda x: x.reshape((num_runs, num_particles) + x.shape[1:]), particles
-        )
+        if self.init is None:
+            particles = compiled.sample_prior(prior_key, num_runs * num_particles)
+            particles = jax.tree.map(
+                lambda x: x.reshape((num_runs, num_particles) + x.shape[1:]), particles
+            )
+        else:
+            particles = initial_particles(self.init, prior_key, num_runs, num_particles)
 
         kernel = step.build_kernel(
             compiled.logprior_fn,
@@ -135,7 +201,7 @@ class TemperedSMC:
             dtype = state.loglikelihood.dtype
             nans = jnp.full((max_steps,), jnp.nan, dtype)
             zeros = jnp.zeros((max_steps,), jnp.int32)
-            history = _History(nans, nans, nans, nans, nans, zeros, zeros)
+            history = _History(nans, nans, nans, nans, nans, zeros, zeros, nans)
 
             def cond(carry):
                 i, state, _, _ = carry
@@ -153,6 +219,7 @@ class TemperedSMC:
                     m.step_size[-1],
                     m.num_integration_steps[-1],
                     jnp.sum(m.num_divergent),
+                    jnp.mean(m.global_acceptance_rate),
                 )
                 history = jax.tree.map(
                     lambda buffer, value: buffer.at[i].set(value.astype(buffer.dtype)),

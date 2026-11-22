@@ -1,0 +1,103 @@
+# numpyro-blackjax-samplers
+
+Blackjax samplers for any NumPyro model. Currently: adaptive tempered SMC and
+persistent sampling, with population-tuned HMC moves, a global move for
+multimodal posteriors, evidence estimates, and tempering between two models
+for Bayes factors.
+
+## Install and test
+
+```sh
+pixi install
+pixi run test
+```
+
+Blackjax is installed from GitHub main (fixes after 1.7.1 are needed); JAX is
+CPU-only in the pixi environment. Enable float64 (``jax.config.update(
+"jax_enable_x64", True)``); the low-rank metric needs it and evidence
+estimates benefit.
+
+## Quick start
+
+```python
+import jax
+import jax.numpy as jnp
+import numpyro
+import numpyro.distributions as dist
+from numpyro_blackjax_samplers import TemperedSMC
+
+def model(y):
+    mu = numpyro.sample("mu", dist.Normal(0.0, 3.0))
+    sigma = numpyro.sample("sigma", dist.HalfNormal(2.0))
+    numpyro.sample("y", dist.Normal(mu, sigma), obs=y)
+
+y = jnp.array([0.3, -1.2, 2.1, 0.8, 1.5])
+result = TemperedSMC(model, num_particles=2048, num_independent_runs=4).run(
+    jax.random.key(0), y
+)
+result.get_samples()          # constrained, equally weighted; works with Predictive
+result.log_Z_mean, result.log_Z_std
+```
+
+The model's latent ``sample`` sites are the prior; observed sites and
+``numpyro.factor`` sites are the likelihood that gets tempered. Put every
+prior in a ``sample`` site: a prior hidden inside a factor would be tempered
+too (see ``compile_model``).
+
+## Samplers
+
+- **``TemperedSMC``**: reweight -> resample -> tune -> move at the new
+  temperature. Final particles are equally weighted and have been moved under
+  the posterior.
+- **``PersistentSMC``**: persistent sampling (Karamanis et al. 2025).
+  Resamples from the particles of all previous temperatures, so it needs
+  fewer temperature steps; the output is a weighted ensemble
+  (``weighted_samples``, or ``get_samples`` to resample). Memory grows as
+  ``max_steps x num_particles x dim``.
+
+Both accept:
+
+- ``metric``: ``"fisher_diag"`` (default), ``"score_diag"``,
+  ``"variance_diag"``, ``"dense"``, ``geometry.fisher_low_rank(rank)``,
+  ``geometry.block(sites)`` (dense on the named sites), or a callable
+  ``(positions, grads) -> inverse_mass_matrix``.
+- ``global_move``: an independence Metropolis-Hastings move with a Gaussian
+  mixture proposal fitted to the particles. It is the only move that can
+  carry particles between separated modes, and on the Phase 4 benchmarks it
+  brings mode-weight errors down to the i.i.d. level. ``"auto"`` (default)
+  uses it over all sites up to 32 dimensions; above that pass
+  ``gmm_move(sites=[...])`` with the few multimodal sites.
+- ``mutation=hmc_mutation(...)`` for full control of the move.
+
+## Bayes factors by tempering between models
+
+```python
+stage1 = TemperedSMC(noise_model, ...).run(key1, data)
+stage2 = TemperedSMC(signal_model, reference=noise_model, init=stage1, ...).run(key2, data)
+stage2.log_Z   # log(Z_signal / Z_noise)
+```
+
+Both models must have the same latent sites and supports; a site only one
+model uses can be added to the other with its prior and no likelihood. This
+estimate is much less noisy than the difference of two separate evidences.
+
+## Known limitations
+
+- Tempering cannot keep a mode whose share of the tempered posterior becomes
+  tiny at intermediate temperatures. Example: two equally weighted modes in 10
+  dimensions whose widths differ by 3x; the narrow one holds about
+  ``3**-10`` of the mass early on and every run loses it. Neither the global
+  move nor persistent sampling can recover a mode with no particles.
+- Agreement between independent runs cannot detect a mode that every run
+  missed.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| ``src/numpyro_blackjax_samplers/model.py`` | prior/likelihood split, reference paths |
+| ``.../geometry.py``, ``kernels.py``, ``gmm.py`` | metrics, HMC mutation, global move |
+| ``.../smc/`` | tempered and persistent SMC steps and runners |
+| ``benchmarks/`` | Phase 4 multimodal benchmarks; results in ``benchmarks/results/`` |
+| ``examples/cw_discovery.py`` | CW search with Discovery (``pixi run -e examples``) |
+| ``tempered_smc_numpyro_plan_v2.md`` | design decisions and status |

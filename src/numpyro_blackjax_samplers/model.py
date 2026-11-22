@@ -27,7 +27,7 @@ from numpyro.infer.util import (
 
 from numpyro_blackjax_samplers._compat import jacobian_site_name, unconstrain_reparam
 
-__all__ = ["CompiledModel", "compile_model"]
+__all__ = ["CompiledModel", "compile_model", "compile_path"]
 
 Position = dict[str, jax.Array]
 
@@ -59,6 +59,9 @@ class CompiledModel(NamedTuple):
     prior_sites, likelihood_sites
         Names of the model sites assigned to each side (Jacobian sites are
         listed on the prior side under their ``_{name}_log_det`` names).
+    logjoint_fn
+        ``position -> scalar``. Unsanitised log joint density (prior plus
+        likelihood) in unconstrained space, i.e. ``-potential_fn``.
     """
 
     logprior_fn: Callable[[Position], jax.Array]
@@ -70,6 +73,7 @@ class CompiledModel(NamedTuple):
     dim: int
     prior_sites: tuple[str, ...]
     likelihood_sites: tuple[str, ...]
+    logjoint_fn: Callable[[Position], jax.Array]
 
 
 def _base_distribution(fn: Any) -> Any:
@@ -199,11 +203,11 @@ def compile_model(
         return jnp.asarray(split_log_probs(position)[0])
 
     def loglikelihood_fn(position: Position) -> jax.Array:
-        value = jnp.asarray(split_log_probs(position)[1])
-        if not jnp.issubdtype(value.dtype, jnp.floating):
-            value = value.astype(jnp.result_type(float))
-        floor = -1e-6 * jnp.finfo(value.dtype).max
-        return jnp.where(jnp.isfinite(value), value, floor)
+        return _sanitise(jnp.asarray(split_log_probs(position)[1]))
+
+    def logjoint_fn(position: Position) -> jax.Array:
+        prior, likelihood, _, _ = split_log_probs(position)
+        return jnp.asarray(prior + likelihood)
 
     _, _, prior_sites, likelihood_sites = split_log_probs(prototype)
 
@@ -265,4 +269,98 @@ def compile_model(
         dim=offset,
         prior_sites=tuple(prior_sites),
         likelihood_sites=tuple(likelihood_sites),
+        logjoint_fn=logjoint_fn,
+    )
+
+
+def _sanitise(value: jax.Array) -> jax.Array:
+    """Replace NaN and +-inf by a large finite negative number."""
+    if not jnp.issubdtype(value.dtype, jnp.floating):
+        value = value.astype(jnp.result_type(float))
+    floor = -1e-6 * jnp.finfo(value.dtype).max
+    return jnp.where(jnp.isfinite(value), value, floor)
+
+
+def compile_path(
+    model: Callable,
+    reference: Callable,
+    model_args: tuple = (),
+    model_kwargs: dict | None = None,
+    reference_args: tuple | None = None,
+    reference_kwargs: dict | None = None,
+    *,
+    num_checks: int = 4,
+    rng_key: jax.Array | None = None,
+) -> CompiledModel:
+    r"""A tempering path from the posterior of ``reference`` to that of ``model``.
+
+    The targets are :math:`\pi_\lambda \propto p_{\text{ref}}^{1-\lambda}
+    p^{\lambda}`, where :math:`p` and :math:`p_{\text{ref}}` are the two
+    unnormalised posteriors (log joints). In the returned
+    :class:`CompiledModel`, ``logprior_fn`` is the reference log joint and
+    ``loglikelihood_fn`` is the difference of log joints, so a tempered SMC
+    run started from reference posterior draws estimates
+    :math:`\log(Z / Z_{\text{ref}})`, a log Bayes factor.
+
+    Contract: both models have the same latent sites, with the same shapes and
+    supports (checked by comparing ``constrain`` at a few points), and the
+    reference posterior is positive wherever the model's is. Where either log
+    joint is not finite the difference is set to a large negative number,
+    which confines the path to the reference's support. A site that only one
+    model uses can be added to the other with its prior and no likelihood
+    term.
+
+    ``sample_prior`` of the result raises: start the run from draws of the
+    reference posterior (e.g. a previous run's result).
+
+    ``reference_args`` / ``reference_kwargs`` default to the model's.
+    """
+    model_kwargs = {} if model_kwargs is None else model_kwargs
+    reference_args = model_args if reference_args is None else reference_args
+    reference_kwargs = model_kwargs if reference_kwargs is None else reference_kwargs
+    target = compile_model(model, model_args, model_kwargs, rng_key=rng_key)
+    ref = compile_model(reference, reference_args, reference_kwargs, rng_key=rng_key)
+
+    def layout(m):
+        return {k: jnp.shape(v) for k, v in m.prototype.items()}
+
+    if layout(target) != layout(ref):
+        raise ValueError(
+            "The model and the reference must have the same latent sites with "
+            f"the same shapes; got {layout(target)} and {layout(ref)}."
+        )
+    key = jax.random.key(1) if rng_key is None else rng_key
+    points = jax.tree.map(
+        lambda x: x + jax.random.normal(key, (num_checks,) + jnp.shape(x), jnp.result_type(x)),
+        target.prototype,
+    )
+    a, b = target.constrain(points), ref.constrain(points)
+    mismatched = [
+        k for k in target.prototype if not np.allclose(a[k], b[k], rtol=1e-6, atol=1e-9)
+    ]
+    if mismatched:
+        raise ValueError(
+            f"Latent sites {mismatched} have different supports in the model and "
+            "the reference."
+        )
+
+    def loglikelihood_fn(position: Position) -> jax.Array:
+        joint, ref_joint = target.logjoint_fn(position), ref.logjoint_fn(position)
+        difference = jnp.where(
+            jnp.isfinite(joint) & jnp.isfinite(ref_joint), joint - ref_joint, jnp.nan
+        )
+        return _sanitise(difference)
+
+    def sample_prior(rng_key, num_samples):
+        raise ValueError(
+            "A reference path starts from the reference posterior: pass init=... "
+            "(e.g. the result of a run on the reference model)."
+        )
+
+    return target._replace(
+        logprior_fn=ref.logjoint_fn,
+        loglikelihood_fn=loglikelihood_fn,
+        sample_prior=sample_prior,
+        prior_sites=(),
+        likelihood_sites=(),
     )

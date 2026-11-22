@@ -17,9 +17,23 @@ import jax
 import jax.numpy as jnp
 from jax.flatten_util import ravel_pytree
 
-from numpyro_blackjax_samplers.geometry import all_finite, resolve_metric_estimator
+from numpyro_blackjax_samplers.geometry import (
+    all_finite,
+    bind_metric_estimator,
+    resolve_metric_estimator,
+)
+from numpyro_blackjax_samplers.gmm import fit_gmm, gmm_logpdf, gmm_sample, scale_gmm
 
-__all__ = ["HMCParams", "Mutation", "MutationInfo", "hmc_mutation", "map_particles"]
+__all__ = [
+    "GlobalMove",
+    "HMCParams",
+    "Mutation",
+    "MutationInfo",
+    "gmm_move",
+    "hmc_mutation",
+    "map_particles",
+    "resolve_global_move",
+]
 
 
 class Mutation(NamedTuple):
@@ -46,6 +60,7 @@ class MutationInfo(NamedTuple):
     step_size: jax.Array
     num_integration_steps: jax.Array
     num_divergent: jax.Array
+    global_acceptance_rate: jax.Array  # NaN without a global move
 
 
 class HMCParams(NamedTuple):
@@ -67,6 +82,89 @@ def _ravel_particles(tree) -> jax.Array:
     return jax.vmap(lambda x: ravel_pytree(x)[0])(tree)
 
 
+class GlobalMove(NamedTuple):
+    """Configuration of the independence Metropolis-Hastings move, see
+    :func:`gmm_move`."""
+
+    sites: tuple[str, ...] | None
+    num_components: int
+    num_em_iterations: int
+    covariance: str
+    covariance_scale: float
+    weight_floor: float
+
+
+def gmm_move(
+    sites: tuple[str, ...] | list[str] | None = None,
+    *,
+    num_components: int = 4,
+    num_em_iterations: int = 20,
+    covariance: str = "full",
+    covariance_scale: float = 1.0,
+    weight_floor: float = 0.1,
+) -> GlobalMove:
+    r"""An independence Metropolis-Hastings move on a subset of sites.
+
+    At the start of each mutation a Gaussian mixture :math:`q` is fitted by EM
+    to the particles' values of ``sites`` (all latent sites if ``None``), in
+    unconstrained space. Before every HMC sweep each particle proposes new
+    values :math:`y \sim q` for those sites, keeping the others, and accepts
+    with probability
+    :math:`\min\{1, \pi(x')\,q(x_S) / (\pi(x)\,q(y))\}`.
+    The proposal does not depend on the current position, so this is the one
+    move that can carry particles between well-separated modes, and so
+    correct mode weights that resampling got wrong.
+
+    The mixture is fitted with the same cross-fitting as the metric (fitted on
+    one half of the population, used to move the other), so that a particle's
+    proposal does not depend on that particle.
+
+    Parameters
+    ----------
+    sites
+        Names of the latent sites the move updates. Choose the few sites that
+        carry the multimodality; a full-covariance mixture over many
+        dimensions is poorly estimated from the particles.
+    num_components
+        Mixture components. More components than modes is harmless.
+    num_em_iterations
+        EM iterations per fit. The fit costs ``O(num_em_iterations * K * N
+        * m^2)`` per mutation, which matters only for very cheap likelihoods.
+    covariance
+        ``"full"`` or ``"diag"`` component covariances.
+    covariance_scale
+        Multiplies the component standard deviations of the proposal.
+    weight_floor
+        The proposal's component weights are
+        ``(1 - weight_floor) * fitted + weight_floor / num_components``, so a
+        mode with few particles is still proposed often.
+    """
+    if not 0.0 <= weight_floor <= 1.0:
+        raise ValueError("weight_floor must be in [0, 1].")
+    return GlobalMove(
+        None if sites is None else tuple(sites),
+        num_components,
+        num_em_iterations,
+        covariance,
+        covariance_scale,
+        weight_floor,
+    )
+
+
+AUTO_GLOBAL_MOVE_MAX_DIM = 32
+
+
+def resolve_global_move(global_move, dim: int) -> GlobalMove | None:
+    """``"auto"`` -> ``gmm_move()`` over all sites if ``dim <=
+    AUTO_GLOBAL_MOVE_MAX_DIM``, else no global move. ``None`` and
+    :class:`GlobalMove` instances pass through."""
+    if isinstance(global_move, str):
+        if global_move != "auto":
+            raise ValueError("global_move must be 'auto', None or a gmm_move(...).")
+        return gmm_move() if dim <= AUTO_GLOBAL_MOVE_MAX_DIM else None
+    return global_move
+
+
 def hmc_mutation(
     metric: str | Callable = "fisher_diag",
     *,
@@ -78,6 +176,7 @@ def hmc_mutation(
     adaptation_rate: float = 1.0,
     initial_step_size: float | None = None,
     cross_fit: bool = True,
+    global_move: GlobalMove | None = None,
 ) -> Mutation:
     r"""Fixed-length HMC, retuned from the particle population at every SMC step.
 
@@ -115,12 +214,21 @@ def hmc_mutation(
 
     The step size is still adapted from the whole population within a
     mutation; that is a single shared scalar and its effect is negligible.
+
+    Global move
+    -----------
+    With ``global_move=gmm_move(...)`` each HMC sweep is preceded by an
+    independence Metropolis-Hastings move whose proposal is a Gaussian
+    mixture fitted to the particles (see :func:`gmm_move`).
     """
     estimator = resolve_metric_estimator(metric)
     kernel = blackjax.hmc.build_kernel()
 
     def estimate_one(states, previous):
-        estimate = estimator(
+        bound = bind_metric_estimator(
+            estimator, jax.tree.map(lambda x: x[0], states.position)
+        )
+        estimate = bound(
             _ravel_particles(states.position), _ravel_particles(states.logdensity_grad)
         )
         if previous is None:
@@ -144,6 +252,53 @@ def hmc_mutation(
         previous = (None, None) if previous is None else previous
         return estimate_one(first, previous[0]), estimate_one(second, previous[1])
 
+    def selected(position):
+        if global_move is None or global_move.sites is None:
+            return position
+        return {k: position[k] for k in global_move.sites}
+
+    def fit_proposal(rng_key, positions):
+        assert global_move is not None
+        x = _ravel_particles(selected(positions))
+        gmm = fit_gmm(
+            rng_key,
+            x,
+            global_move.num_components,
+            num_iterations=global_move.num_em_iterations,
+            covariance=global_move.covariance,
+        )
+        floor = global_move.weight_floor
+        log_weights = jnp.log(
+            (1.0 - floor) * jnp.exp(gmm.log_weights) + floor / global_move.num_components
+        )
+        return scale_gmm(
+            gmm._replace(log_weights=log_weights), global_move.covariance_scale
+        )
+
+    def fit_proposals(rng_key, positions):
+        if not cross_fit:
+            return fit_proposal(rng_key, positions)
+        first, second = halves(positions)
+        k1, k2 = jax.random.split(rng_key)
+        return fit_proposal(k1, first), fit_proposal(k2, second)
+
+    def global_step(logdensity_fn, gmm, key, state):
+        sample_key, accept_key = jax.random.split(key)
+        current, unravel = ravel_pytree(selected(state.position))
+        proposal = gmm_sample(sample_key, gmm).astype(current.dtype)
+        position = dict(state.position) | unravel(proposal)
+        new = blackjax.hmc.init(position, logdensity_fn)
+        log_ratio = (
+            new.logdensity
+            - state.logdensity
+            + gmm_logpdf(gmm, current)
+            - gmm_logpdf(gmm, proposal)
+        )
+        log_u = jnp.log(jax.random.uniform(accept_key, dtype=log_ratio.dtype))
+        accept = jnp.isfinite(log_ratio) & (log_u < log_ratio)
+        state = jax.tree.map(lambda a, b: jnp.where(accept, a, b), new, state)
+        return state, accept.astype(log_ratio.dtype)
+
     def init_states(particles, logdensity_fn, batch_size):
         return map_particles(lambda x: blackjax.hmc.init(x, logdensity_fn), batch_size)(
             particles
@@ -164,6 +319,23 @@ def hmc_mutation(
         inverse_mass_matrix = estimate_metric(states, params.inverse_mass_matrix)
         num_particles = states.logdensity.shape[0]
         dtype = states.logdensity.dtype
+        rng_key, fit_key = jax.random.split(rng_key)
+        proposals = None if global_move is None else fit_proposals(fit_key, particles)
+
+        def global_sweep(key, states):
+            keys = jax.random.split(key, num_particles)
+            if cross_fit:
+                first, second = halves((keys, states))
+                moved = [
+                    map_particles(partial(global_step, logdensity_fn, gmm), batch_size)(
+                        *group
+                    )
+                    for group, gmm in ((first, proposals[1]), (second, proposals[0]))
+                ]
+                return jax.tree.map(lambda a, b: jnp.concatenate([a, b]), *moved)
+            return map_particles(
+                partial(global_step, logdensity_fn, proposals), batch_size
+            )(keys, states)
 
         def sweep(carry, key):
             states, log_step_size = carry
@@ -172,7 +344,12 @@ def hmc_mutation(
                 jnp.ceil(trajectory_length / step_size), 1, max_num_integration_steps
             ).astype(jnp.int32)
 
-            jitter_key, kernel_key = jax.random.split(key)
+            jitter_key, kernel_key, global_key = jax.random.split(key, 3)
+            if global_move is None:
+                global_acceptance = jnp.asarray(jnp.nan, dtype)
+            else:
+                states, accepted = global_sweep(global_key, states)
+                global_acceptance = jnp.mean(accepted)
             jitter = jax.random.uniform(
                 jitter_key,
                 (num_particles,),
@@ -220,6 +397,7 @@ def hmc_mutation(
                 step_size=step_size,
                 num_integration_steps=num_integration_steps,
                 num_divergent=jnp.sum(divergent),
+                global_acceptance_rate=global_acceptance,
             )
             return (states, log_step_size), info
 

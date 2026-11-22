@@ -14,6 +14,7 @@ from collections.abc import Callable
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from blackjax.adaptation.metric_estimators import (
     fisher_score_diagonal_from_moments,
     fisher_score_low_rank,
@@ -21,6 +22,8 @@ from blackjax.adaptation.metric_estimators import (
 
 __all__ = [
     "METRIC_ESTIMATORS",
+    "BlockMetric",
+    "block",
     "dense",
     "fisher_diag",
     "fisher_low_rank",
@@ -93,6 +96,57 @@ def fisher_low_rank(max_rank: int, **kwargs) -> MetricEstimator:
     return estimator
 
 
+class BlockMetric:
+    """Dense on the named sites, a diagonal estimator on the rest.
+
+    Built by :func:`block`. It needs the layout of a position to find its
+    sites in ravel order, so the mutation calls :meth:`bind` with one
+    particle (a dict keyed by site) before estimating.
+    """
+
+    def __init__(self, sites, diagonal: str | MetricEstimator = "fisher_diag"):
+        self.sites = tuple(sites)
+        self.diagonal = resolve_metric_estimator(diagonal)
+
+    def bind(self, position: dict) -> MetricEstimator:
+        missing = set(self.sites) - set(position)
+        if missing:
+            raise ValueError(f"block metric: unknown sites {sorted(missing)}")
+        index, offset = [], 0
+        for name in sorted(position):  # dict pytrees ravel in sorted-key order
+            size = int(np.prod(jnp.shape(position[name]), dtype=int))
+            if name in self.sites:
+                index.extend(range(offset, offset + size))
+            offset += size
+        index = np.asarray(index, dtype=int)
+
+        def estimator(positions: jax.Array, grads: jax.Array) -> jax.Array:
+            diagonal = jnp.diag(self.diagonal(positions, grads))
+            block_ = dense(positions[:, index], grads[:, index])
+            return diagonal.at[np.ix_(index, index)].set(block_)
+
+        return estimator
+
+    def __call__(self, positions, grads):
+        raise TypeError("A BlockMetric must be bound to a position layout first.")
+
+
+def block(sites, diagonal: str | MetricEstimator = "fisher_diag") -> BlockMetric:
+    """Dense (shrunk sample covariance) on ``sites``, ``diagonal`` elsewhere.
+
+    For models where a few sites are strongly correlated with each other (for
+    example the parameters of one signal) and the rest are close to
+    independent. The result is a ``(dim, dim)`` matrix whose off-block
+    entries are zero.
+    """
+    return BlockMetric(sites, diagonal)
+
+
+def bind_metric_estimator(estimator, position: dict) -> MetricEstimator:
+    """Bind estimators that need the position layout (see :class:`BlockMetric`)."""
+    return estimator.bind(position) if hasattr(estimator, "bind") else estimator
+
+
 METRIC_ESTIMATORS: dict[str, MetricEstimator] = {
     "variance_diag": variance_diag,
     "fisher_diag": fisher_diag,
@@ -102,7 +156,7 @@ METRIC_ESTIMATORS: dict[str, MetricEstimator] = {
 
 
 def resolve_metric_estimator(metric: str | MetricEstimator) -> MetricEstimator:
-    if callable(metric):
+    if callable(metric) or hasattr(metric, "bind"):
         return metric
     try:
         return METRIC_ESTIMATORS[metric]

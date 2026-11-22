@@ -1,0 +1,35 @@
+== 2d-equal: weights [0.5 0.5], log Z -5.378
+  fisher_diag    w err +0.002 rms 0.031 (iid 0.011) | logZ err +0.005+-0.008 sd 0.031 | grads/particle 243 | steps 16.1 | acc 0.79 | 14s
+  variance_diag  w err -0.001 rms 0.023 (iid 0.011) | logZ err +0.001+-0.006 sd 0.026 | grads/particle 618 | steps 16.0 | acc 0.77 | 6s
+  score_diag     w err +0.000 rms 0.026 (iid 0.011) | logZ err -0.004+-0.007 sd 0.028 | grads/particle 160 | steps 16.0 | acc 0.81 | 3s
+  dense          w err +0.005 rms 0.027 (iid 0.011) | logZ err +0.006+-0.009 sd 0.036 | grads/particle 625 | steps 16.1 | acc 0.77 | 6s
+== 2d-80/20: weights [0.8 0.2], log Z -5.378
+  fisher_diag    w err -0.003 rms 0.015 (iid 0.009) | logZ err -0.002+-0.008 sd 0.033 | grads/particle 258 | steps 17.0 | acc 0.79 | 4s
+  variance_diag  w err +0.006 rms 0.014 (iid 0.009) | logZ err +0.010+-0.009 sd 0.035 | grads/particle 656 | steps 17.0 | acc 0.77 | 5s
+  score_diag     w err +0.003 rms 0.013 (iid 0.009) | logZ err +0.001+-0.011 sd 0.044 | grads/particle 170 | steps 17.0 | acc 0.81 | 6s
+  dense          w err +0.004 rms 0.015 (iid 0.009) | logZ err +0.012+-0.007 sd 0.029 | grads/particle 659 | steps 17.0 | acc 0.77 | 10s
+== 10d-equal: weights [0.5 0.5], log Z -25.611
+  fisher_diag    w err -0.000 rms 0.017 (iid 0.011) | logZ err +0.014+-0.019 sd 0.077 | grads/particle 642 | steps 41.0 | acc 0.80 | 25s
+  variance_diag  w err +0.014 rms 0.035 (iid 0.011) | logZ err -0.004+-0.010 sd 0.041 | grads/particle 1144 | steps 41.1 | acc 0.79 | 19s
+  score_diag     w err -0.008 rms 0.040 (iid 0.011) | logZ err +0.013+-0.012 sd 0.047 | grads/particle 461 | steps 41.1 | acc 0.80 | 14s
+  dense          w err -0.006 rms 0.034 (iid 0.011) | logZ err +0.008+-0.010 sd 0.042 | grads/particle 1488 | steps 41.1 | acc 0.79 | 33s
+== 10d-80/20: weights [0.8 0.2], log Z -25.611
+  fisher_diag    w err +0.002 rms 0.016 (iid 0.009) | logZ err +0.026+-0.018 sd 0.071 | grads/particle 635 | steps 41.2 | acc 0.80 | 23s
+  variance_diag  w err -0.001 rms 0.022 (iid 0.009) | logZ err +0.002+-0.013 sd 0.051 | grads/particle 1120 | steps 41.5 | acc 0.79 | 33s
+  score_diag     w err -0.003 rms 0.024 (iid 0.009) | logZ err +0.000+-0.014 sd 0.056 | grads/particle 471 | steps 41.5 | acc 0.80 | 13s
+  dense          w err -0.011 rms 0.027 (iid 0.009) | logZ err -0.023+-0.014 sd 0.056 | grads/particle 1442 | steps 41.4 | acc 0.79 | 25s
+== 2d-widths: weights [0.5 0.5], log Z -5.382
+  fisher_diag    w err -0.026 rms 0.070 (iid 0.011) | logZ err -0.022+-0.028 sd 0.111 | grads/particle 188 | steps 13.0 | acc 0.79 | 4s
+  variance_diag  w err -0.013 rms 0.056 (iid 0.011) | logZ err -0.036+-0.029 sd 0.114 | grads/particle 419 | steps 13.0 | acc 0.77 | 5s
+  score_diag     w err -0.012 rms 0.042 (iid 0.011) | logZ err -0.016+-0.019 sd 0.075 | grads/particle 130 | steps 13.0 | acc 0.81 | 3s
+  dense          w err -0.013 rms 0.059 (iid 0.011) | logZ err -0.021+-0.028 sd 0.111 | grads/particle 422 | steps 13.0 | acc 0.77 | 4s
+== 10d-widths: weights [0.5 0.5], log Z -25.616
+  fisher_diag    w err -0.017 rms 0.084 (iid 0.011) | logZ err -0.024+-0.046 sd 0.184 | grads/particle 503 | steps 38.0 | acc 0.80 | 13s
+  variance_diag  w err -0.060 rms 0.150 (iid 0.011) | logZ err -0.080+-0.064 sd 0.254 | grads/particle 704 | steps 37.9 | acc 0.79 | 17s
+  score_diag     w err +0.003 rms 0.065 (iid 0.011) | logZ err +0.019+-0.032 sd 0.129 | grads/particle 405 | steps 38.0 | acc 0.80 | 12s
+  dense          w err -0.028 rms 0.110 (iid 0.011) | logZ err -0.023+-0.048 sd 0.192 | grads/particle 885 | steps 38.0 | acc 0.79 | 20s
+== 10d-widths-3x: weights [0.5 0.5], log Z -25.641
+  fisher_diag    w err -0.500 rms 0.500 (iid 0.011) | logZ err -0.693+-0.007 sd 0.029 | grads/particle 308 | steps 28.0 | acc 0.80 | 10s
+  variance_diag  w err -0.500 rms 0.500 (iid 0.011) | logZ err -0.697+-0.010 sd 0.041 | grads/particle 306 | steps 28.0 | acc 0.80 | 10s
+  score_diag     w err -0.500 rms 0.500 (iid 0.011) | logZ err -0.698+-0.010 sd 0.042 | grads/particle 303 | steps 28.0 | acc 0.80 | 15s
+  dense          w err -0.500 rms 0.500 (iid 0.011) | logZ err -0.686+-0.010 sd 0.039 | grads/particle 302 | steps 28.0 | acc 0.80 | 21s

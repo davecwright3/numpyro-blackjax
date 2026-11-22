@@ -1,0 +1,98 @@
+"""Phase 4: tempered SMC on Gaussian mixtures with analytic answers.
+
+Numbers behind the defaults are from ``benchmarks/``; see the plan's Phase 4
+status. These tests keep the cheap 2-D cases as regressions.
+"""
+
+import jax
+import numpy as np
+import numpyro
+import numpyro.distributions as dist
+import pytest
+from mixtures import Mixture
+
+from numpyro_blackjax_samplers import TemperedSMC, gmm_move, hmc_mutation
+
+NUM_RUNS = 12
+NUM_PARTICLES = 1000
+
+
+def errors(mixture, result, site="x"):
+    x = np.asarray(result.particles[site])
+    fractions = np.asarray(mixture.mode_fractions(x))[:, 0]
+    return fractions - mixture.posterior_weights[0], np.asarray(result.log_Z) - mixture.log_Z
+
+
+def mean_within(err, k=4.0, floor=0.0):
+    se = err.std(ddof=1) / np.sqrt(len(err))
+    return abs(err.mean()) < k * se + floor
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [dict(posterior_weights=[0.8, 0.2]), dict(posterior_weights=[0.5, 0.5], sigmas=[0.2, 0.6])],
+    ids=["80/20", "widths"],
+)
+def test_global_move_gives_iid_mode_weights(kwargs):
+    mixture = Mixture.make(2, **kwargs)
+    result = TemperedSMC(
+        mixture.model, num_particles=NUM_PARTICLES, num_independent_runs=NUM_RUNS
+    ).run(jax.random.key(0))
+    assert not np.isnan(result.global_acceptance_rate[0, 0])  # "auto" turned it on
+    w_err, lz_err = errors(mixture, result)
+    w = mixture.posterior_weights[0]
+    iid = np.sqrt(w * (1 - w) / NUM_PARTICLES)
+    assert np.sqrt(np.mean(w_err**2)) < 1.6 * iid
+    assert mean_within(w_err, floor=0.005)
+    assert mean_within(lz_err, floor=0.01)
+
+
+def test_without_global_move_mode_weights_scatter_more():
+    """Documents the problem the global move solves: unequal widths."""
+    mixture = Mixture.make(2, [0.5, 0.5], sigmas=[0.2, 0.6])
+    w_err, lz_err = errors(
+        mixture,
+        TemperedSMC(
+            mixture.model,
+            num_particles=NUM_PARTICLES,
+            num_independent_runs=NUM_RUNS,
+            global_move=None,
+        ).run(jax.random.key(0)),
+    )
+    iid = np.sqrt(0.25 / NUM_PARTICLES)
+    assert np.sqrt(np.mean(w_err**2)) > 2.5 * iid
+    assert mean_within(lz_err, floor=0.02)  # still unbiased, just noisier
+
+
+def test_global_move_restricted_to_one_site():
+    """Bimodal site ``a``, unimodal ``b``; the move only proposes ``a``."""
+    mixture = Mixture.make(2, [0.8, 0.2], sigmas=[0.2, 0.4])
+
+    def model():
+        a = numpyro.sample("a", dist.Normal(0.0, mixture.prior_sd).expand([2]).to_event(1))
+        numpyro.factor("lik_a", mixture.loglikelihood(a))
+        b = numpyro.sample("b", dist.Normal(0.0, 1.0).expand([3]).to_event(1))
+        numpyro.sample("y", dist.Normal(b, 0.5).to_event(1), obs=np.array([1.0, -1.0, 0.5]))
+
+    result = TemperedSMC(
+        model,
+        num_particles=NUM_PARTICLES,
+        num_independent_runs=NUM_RUNS,
+        mutation=hmc_mutation(global_move=gmm_move(sites=["a"])),
+    ).run(jax.random.key(1))
+    w_err, _ = errors(mixture, result, site="a")
+    iid = np.sqrt(0.16 / NUM_PARTICLES)
+    assert np.sqrt(np.mean(w_err**2)) < 1.6 * iid
+    b = np.asarray(result.particles["b"]).reshape(-1, 3)
+    post_var = 1.0 / (1.0 + 4.0)
+    np.testing.assert_allclose(b.mean(0), 4.0 * post_var * np.array([1.0, -1.0, 0.5]), atol=0.02)
+    np.testing.assert_allclose(b.var(0), post_var, rtol=0.05)
+
+
+def test_auto_global_move_off_in_high_dimension():
+    from numpyro_blackjax_samplers.kernels import AUTO_GLOBAL_MOVE_MAX_DIM, resolve_global_move
+
+    assert resolve_global_move("auto", AUTO_GLOBAL_MOVE_MAX_DIM) is not None
+    assert resolve_global_move("auto", AUTO_GLOBAL_MOVE_MAX_DIM + 1) is None
+    with pytest.raises(ValueError, match="global_move"):
+        TemperedSMC(lambda: None, global_move="always")
