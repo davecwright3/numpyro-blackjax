@@ -86,6 +86,16 @@ def test_path_densities():
 
     np.testing.assert_allclose(path.logprior_fn(z), joint(ref), rtol=1e-12)
     np.testing.assert_allclose(path.loglikelihood_fn(z), joint(target) - joint(ref), rtol=1e-12)
+    for m in (path, target):
+        for lam in (0.0, 0.37, 1.0):
+            np.testing.assert_allclose(
+                m.tempered_logdensity_fn(z, lam),
+                m.logprior_fn(z) + lam * m.loglikelihood_fn(z),
+                rtol=1e-12,
+            )
+            g = jax.grad(m.tempered_logdensity_fn)(z, lam)["mu"]
+            g_ref = jax.grad(lambda x: m.logprior_fn(x) + lam * m.loglikelihood_fn(x))(z)["mu"]
+            np.testing.assert_allclose(g, g_ref, rtol=1e-10)
     with pytest.raises(ValueError, match="init"):
         path.sample_prior(jax.random.key(0), 3)
 

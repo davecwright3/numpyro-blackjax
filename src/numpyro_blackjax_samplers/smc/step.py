@@ -90,6 +90,7 @@ def build_kernel(
     resampling_fn: Callable = resampling.systematic,
     root_solver: Callable = solver.dichotomy,
     batch_size: int = 0,
+    tempered_logdensity_fn: Callable | None = None,
 ) -> Callable:
     """Build ``kernel(rng_key, state) -> (state, info)``.
 
@@ -106,7 +107,18 @@ def build_kernel(
         temperature steps.
     batch_size
         If positive, evaluate particles in sequential batches of this size.
+    tempered_logdensity_fn
+        ``(position, tempering_param) -> scalar``, the tempered target used by
+        the mutation. Defaults to ``logprior_fn + tempering_param *
+        loglikelihood_fn``; pass ``CompiledModel.tempered_logdensity_fn`` so
+        that a reference path evaluates each model only once.
     """
+    if tempered_logdensity_fn is None:
+
+        def _prior_plus_tempered_likelihood(position, tempering_param):
+            return logprior_fn(position) + tempering_param * loglikelihood_fn(position)
+
+        tempered_logdensity_fn = _prior_plus_tempered_likelihood
 
     def kernel(rng_key, state: TemperedState) -> tuple[TemperedState, TemperedInfo]:
         resampling_key, mutation_key = jax.random.split(rng_key)
@@ -155,7 +167,7 @@ def build_kernel(
         particles = jax.tree.map(lambda x: x[ancestors], state.particles)
 
         def logdensity_fn(position):
-            return logprior_fn(position) + tempering_param * loglikelihood_fn(position)
+            return tempered_logdensity_fn(position, tempering_param)
 
         particles, mutation_params, mutation_info = mutation.apply(
             mutation_key, particles, logdensity_fn, state.mutation_params, batch_size

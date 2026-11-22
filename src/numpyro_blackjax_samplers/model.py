@@ -62,6 +62,12 @@ class CompiledModel(NamedTuple):
     logjoint_fn
         ``position -> scalar``. Unsanitised log joint density (prior plus
         likelihood) in unconstrained space, i.e. ``-potential_fn``.
+    tempered_logdensity_fn
+        ``(position, tempering_param) -> scalar``. Equal to
+        ``logprior_fn(x) + tempering_param * loglikelihood_fn(x)``, but each
+        underlying model is evaluated once. Samplers must use it for the
+        tempered target: calling the two functions separately evaluates a
+        reference path's reference model twice (XLA does not merge them).
     """
 
     logprior_fn: Callable[[Position], jax.Array]
@@ -74,6 +80,7 @@ class CompiledModel(NamedTuple):
     prior_sites: tuple[str, ...]
     likelihood_sites: tuple[str, ...]
     logjoint_fn: Callable[[Position], jax.Array]
+    tempered_logdensity_fn: Callable[[Position, jax.Array], jax.Array]
 
 
 def _base_distribution(fn: Any) -> Any:
@@ -209,6 +216,10 @@ def compile_model(
         prior, likelihood, _, _ = split_log_probs(position)
         return jnp.asarray(prior + likelihood)
 
+    def tempered_logdensity_fn(position: Position, tempering_param) -> jax.Array:
+        prior, likelihood, _, _ = split_log_probs(position)
+        return jnp.asarray(prior) + tempering_param * _sanitise(jnp.asarray(likelihood))
+
     _, _, prior_sites, likelihood_sites = split_log_probs(prototype)
 
     # ---- prior draws -----------------------------------------------------
@@ -262,6 +273,7 @@ def compile_model(
     return CompiledModel(
         logprior_fn=logprior_fn,
         loglikelihood_fn=loglikelihood_fn,
+        tempered_logdensity_fn=tempered_logdensity_fn,
         sample_prior=sample_prior,
         constrain=constrain,
         prototype=prototype,
@@ -344,12 +356,20 @@ def compile_path(
             "the reference."
         )
 
-    def loglikelihood_fn(position: Position) -> jax.Array:
+    def joints(position: Position) -> tuple[jax.Array, jax.Array]:
+        """Reference log joint and sanitised difference, one evaluation each."""
         joint, ref_joint = target.logjoint_fn(position), ref.logjoint_fn(position)
         difference = jnp.where(
             jnp.isfinite(joint) & jnp.isfinite(ref_joint), joint - ref_joint, jnp.nan
         )
-        return _sanitise(difference)
+        return ref_joint, _sanitise(difference)
+
+    def loglikelihood_fn(position: Position) -> jax.Array:
+        return joints(position)[1]
+
+    def tempered_logdensity_fn(position: Position, tempering_param) -> jax.Array:
+        ref_joint, difference = joints(position)
+        return ref_joint + tempering_param * difference
 
     def sample_prior(rng_key, num_samples):
         raise ValueError(
@@ -360,6 +380,7 @@ def compile_path(
     return target._replace(
         logprior_fn=ref.logjoint_fn,
         loglikelihood_fn=loglikelihood_fn,
+        tempered_logdensity_fn=tempered_logdensity_fn,
         sample_prior=sample_prior,
         prior_sites=(),
         likelihood_sites=(),

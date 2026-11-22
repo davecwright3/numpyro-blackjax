@@ -164,6 +164,7 @@ class PersistentSMC:
             mutation,
             target_ess=target_ess,
             batch_size=batch_size,
+            tempered_logdensity_fn=compiled.tempered_logdensity_fn,
         )
 
         def run_one(rng_key, particles):

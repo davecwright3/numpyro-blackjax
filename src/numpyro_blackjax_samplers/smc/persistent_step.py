@@ -181,12 +181,23 @@ def build_kernel(
     resampling_fn: Callable = resampling.systematic,
     root_solver: Callable = solver.dichotomy,
     batch_size: int = 0,
+    tempered_logdensity_fn: Callable | None = None,
 ) -> Callable:
     """Build ``kernel(rng_key, state) -> (state, info)``.
 
     ``target_ess`` is the effective sample size of the persistent ensemble to
     aim for, as a multiple of the number of particles; it may exceed 1.
+    ``tempered_logdensity_fn(position, tempering_param)`` is the mutation's
+    target; it defaults to ``logprior_fn + tempering_param *
+    loglikelihood_fn``. Pass ``CompiledModel.tempered_logdensity_fn`` so that
+    a reference path evaluates each model only once.
     """
+    if tempered_logdensity_fn is None:
+
+        def _prior_plus_tempered_likelihood(position, tempering_param):
+            return logprior_fn(position) + tempering_param * loglikelihood_fn(position)
+
+        tempered_logdensity_fn = _prior_plus_tempered_likelihood
 
     def kernel(rng_key, state: PersistentState) -> tuple[PersistentState, PersistentInfo]:
         resampling_key, permutation_key, mutation_key = jax.random.split(rng_key, 3)
@@ -236,7 +247,7 @@ def build_kernel(
 
         # ---- tune and move ----------------------------------------------
         def logdensity_fn(position):
-            return logprior_fn(position) + tempering_param * loglikelihood_fn(position)
+            return tempered_logdensity_fn(position, tempering_param)
 
         particles, mutation_params, mutation_info = mutation.apply(
             mutation_key, particles, logdensity_fn, state.mutation_params, batch_size
