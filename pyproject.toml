@@ -36,8 +36,13 @@ test = "pytest"
 pandas = "*"
 pyarrow = "*"
 
+# CUDA JAX for the Phase 6 example on a local NVIDIA GPU.
+[tool.pixi.feature.gpu.pypi-dependencies]
+jax = { version = "*", extras = ["cuda13"] }
+
 [tool.pixi.environments]
 examples = ["examples"]
+gpu = ["examples", "gpu"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
