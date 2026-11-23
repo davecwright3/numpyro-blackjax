@@ -15,6 +15,7 @@ from blackjax.adaptation.base import get_filter_adapt_info_fn
 from numpyro_blackjax_samplers.mcmc._run import (
     check_superchains,
     compile_for_mcmc,
+    flatten_if_needed,
     outlier_chains,
     sample_chains,
     starting_positions,
@@ -180,6 +181,9 @@ class ChEES:
         positions = starting_positions(
             compiled, self.init, init_key, self.num_chains, self.superchains
         )
+        logdensity_fn, positions, unflatten_draws = flatten_if_needed(
+            compiled, logdensity_fn, positions
+        )
 
         def warmup(max_leapfrog_steps):
             return blackjax.chees_adaptation(
@@ -258,6 +262,7 @@ class ChEES:
             warmup_key, sample_key, positions
         )
         positions, accept, divergent, steps = draws
+        positions = unflatten_draws(positions)
         stuck = int(tuned["outliers_at_sampling_start"])
         lagged = int(tuned["outliers_after_first_phase"])
         if lagged and not stuck and not self.restart_outliers:

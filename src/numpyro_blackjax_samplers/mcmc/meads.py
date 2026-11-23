@@ -13,6 +13,7 @@ from blackjax.adaptation.base import get_filter_adapt_info_fn
 from numpyro_blackjax_samplers.mcmc._run import (
     check_superchains,
     compile_for_mcmc,
+    flatten_if_needed,
     sample_chains,
     starting_positions,
 )
@@ -118,6 +119,9 @@ class MEADS:
         positions = starting_positions(
             compiled, self.init, init_key, self.num_chains, self.superchains
         )
+        logdensity_fn, positions, unflatten_draws = flatten_if_needed(
+            compiled, logdensity_fn, positions
+        )
 
         warmup = blackjax.meads_adaptation(
             logdensity_fn,
@@ -149,6 +153,7 @@ class MEADS:
             warmup_key, sample_key, positions
         )
         positions, accept, divergent, steps = draws
+        positions = unflatten_draws(positions)
         return MCMCResult(
             positions=positions,
             acceptance_rate=accept,

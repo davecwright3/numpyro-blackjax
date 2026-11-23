@@ -7,6 +7,7 @@ from typing import Any
 
 import jax
 import jax.numpy as jnp
+from jax.flatten_util import ravel_pytree
 
 from numpyro_blackjax_samplers._init import initial_particles
 from numpyro_blackjax_samplers.model import CompiledModel, compile_model
@@ -29,6 +30,30 @@ def compile_for_mcmc(
         return compiled.tempered_logdensity_fn(position, 1.0)
 
     return compiled, logdensity_fn
+
+
+def flatten_if_needed(compiled: CompiledModel, logdensity_fn: Callable, positions: Any):
+    """Work around Blackjax's ensemble adaptations (ChEES, MEADS), which
+    assume every position leaf is at most a vector per chain: with a site of
+    two or more dimensions per chain, ``chees_adaptation`` fails to broadcast
+    (seen on a pulsar-timing model, leaf (1024, 67, k)). Such models are run
+    on one flat vector per chain; others unchanged, so their random streams
+    and results stay as they were.
+
+    Returns ``(logdensity_fn, positions, unflatten_draws)`` where
+    ``unflatten_draws`` maps leaves ``(chains, samples, D)`` back to sites."""
+    if all(jnp.ndim(x) <= 1 for x in jax.tree.leaves(compiled.prototype)):
+        return logdensity_fn, positions, lambda draws: draws
+    _, unravel = ravel_pytree(compiled.prototype)
+    flat = jax.vmap(lambda p: ravel_pytree(p)[0])(positions)
+
+    def flat_logdensity(x):
+        return logdensity_fn(unravel(x))
+
+    def unflatten_draws(draws):
+        return jax.vmap(jax.vmap(unravel))(draws)
+
+    return flat_logdensity, flat, unflatten_draws
 
 
 def outlier_chains(logdensity: jax.Array, threshold: float) -> jax.Array:
