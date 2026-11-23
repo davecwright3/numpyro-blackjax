@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable
 from typing import Any
 
@@ -14,9 +15,11 @@ from blackjax.adaptation.base import get_filter_adapt_info_fn
 from numpyro_blackjax_samplers.mcmc._run import (
     check_superchains,
     compile_for_mcmc,
+    outlier_chains,
     sample_chains,
     starting_positions,
 )
+from numpyro_blackjax_samplers.mcmc._run import restart_outliers as restart_outlier_chains
 from numpyro_blackjax_samplers.results import MCMCResult
 
 __all__ = ["ChEES"]
@@ -87,6 +90,23 @@ class ChEES:
         heuristic can collapse when the prior is much wider than the
         posterior). Or draws from a previous result (SMC or MCMC) or a dict of
         unconstrained positions with leaves ``(n, ...)``.
+    outlier_threshold
+        Chains whose log density at the end of a warmup phase is this many
+        robust standard deviations below the median over chains are flagged
+        as outliers (see :func:`outlier_chains`): stuck far from the bulk, as
+        in a hierarchical regression where 4 of 32 chains sat at log density
+        -70,000 to -355,000 against a median of -529 and dragged the shared
+        step size down for all. If any are still flagged when sampling starts
+        a warning is raised; counts are in ``result.parameters``.
+    restart_outliers
+        At the end of the first warmup phase, move flagged chains (whole
+        superchains, with ``superchains``) onto copies of random healthy
+        chains, so the second phase tunes from healthy chains only. Off by
+        default: this cannot bias the draws (sampling starts after it, and the
+        kernel leaves the posterior invariant), but on a posterior with a
+        genuine separated mode of much lower density it would remove the
+        evidence of that mode. Needs ``first_phase_fraction > 0``; does
+        nothing unless more than half the chains are healthy.
     superchains
         Start the chains in this many groups ("superchains"): chains
         ``k*M .. (k+1)*M - 1`` (M = num_chains // superchains) share starting
@@ -117,6 +137,8 @@ class ChEES:
         first_phase_fraction: float = 0.5,
         first_phase_max_leapfrog_steps: int = 64,
         init: Any = "uniform",
+        outlier_threshold: float = 20.0,
+        restart_outliers: bool = False,
         superchains: int | None = None,
         prior_factor_sites: tuple[str, ...] = (),
     ):
@@ -143,6 +165,10 @@ class ChEES:
         self.first_phase_fraction = first_phase_fraction
         self.first_phase_max_leapfrog_steps = first_phase_max_leapfrog_steps
         self.init = init
+        if restart_outliers and first_phase_fraction == 0:
+            raise ValueError("restart_outliers needs first_phase_fraction > 0.")
+        self.outlier_threshold = outlier_threshold
+        self.restart_outliers = restart_outliers
         self.prior_factor_sites = tuple(prior_factor_sites)
 
     def run(self, rng_key: jax.Array, *model_args, **model_kwargs) -> MCMCResult:
@@ -187,15 +213,26 @@ class ChEES:
         def run(warmup_key, sample_key, positions):
             first_key, second_key = jax.random.split(warmup_key)
             traces = []
+            outliers_first = restarted = jnp.zeros((), jnp.int32)
             if first_steps > 0:
                 cap = min(self.first_phase_max_leapfrog_steps, self.max_leapfrog_steps)
                 (states, _), info = adapt(first_key, positions, first_steps, cap)
                 positions = states.position
+                flagged = outlier_chains(states.logdensity, self.outlier_threshold)
+                outliers_first = flagged.sum()
+                if self.restart_outliers:
+                    # its own key: with nothing flagged the run is bit-identical
+                    positions, restarted_mask = restart_outlier_chains(
+                        jax.random.fold_in(warmup_key, 1), positions, flagged,
+                        self.superchain_size,
+                    )
+                    restarted = restarted_mask.sum()
                 traces.append(info)
             (states, parameters), info = adapt(
                 second_key, positions, second_steps, self.max_leapfrog_steps
             )
             traces.append(info)
+            outliers_final = outlier_chains(states.logdensity, self.outlier_threshold).sum()
             kernel = blackjax.dynamic_hmc(logdensity_fn, **parameters)
             _, draws = sample_chains(
                 sample_key, kernel.step, states, self.num_samples, self.thinning
@@ -206,6 +243,9 @@ class ChEES:
                 "inverse_mass_matrix": parameters["inverse_mass_matrix"],
                 "num_leapfrog_steps": num_leapfrog_steps,
                 "trajectory_length": num_leapfrog_steps * parameters["step_size"],
+                "outliers_after_first_phase": outliers_first,
+                "restarted_chains": restarted,
+                "outliers_at_sampling_start": outliers_final,
             }
             warmup_info = (
                 jnp.concatenate([jnp.mean(t.info.acceptance_rate, axis=1) for t in traces]),
@@ -218,6 +258,30 @@ class ChEES:
             warmup_key, sample_key, positions
         )
         positions, accept, divergent, steps = draws
+        stuck = int(tuned["outliers_at_sampling_start"])
+        lagged = int(tuned["outliers_after_first_phase"])
+        if lagged and not stuck and not self.restart_outliers:
+            warnings.warn(
+                f"ChEES: {lagged} of {self.num_chains} chains were far behind the others "
+                "after the first warmup phase. They caught up, so the draws are not "
+                "affected, but the step size and trajectory were tuned with them and may "
+                "be inefficient (seen: 4x more leapfrog steps). Consider a longer warmup "
+                "or restart_outliers=True.",
+                stacklevel=2,
+            )
+        if stuck:
+            hint = (
+                "" if self.restart_outliers else
+                " restart_outliers=True moves such chains onto healthy ones after the "
+                "first warmup phase, unless the posterior has a genuine separated mode."
+            )
+            warnings.warn(
+                f"ChEES: {stuck} of {self.num_chains} chains started sampling with log "
+                f"density far below the others (threshold {self.outlier_threshold} robust "
+                "sds): they are likely stuck, and the shared step size was tuned with "
+                f"them. Check r_hat / nested R-hat.{hint}",
+                stacklevel=2,
+            )
         return MCMCResult(
             positions=positions,
             acceptance_rate=accept,

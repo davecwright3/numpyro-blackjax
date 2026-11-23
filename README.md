@@ -105,6 +105,16 @@ result.get_samples()          # constrained; works with Predictive
   - Warmup: 200 steps sufficed on the small models; the 204-D model needed
     500 (with 200 it tuned a tiny step size and long trajectories: correct
     but about 9x more expensive). Check ``result.parameters``.
+- Stuck chains: ChEES flags chains whose log density at the end of a warmup
+  phase is far below the rest (default 20 robust sds) and warns. In a 24-D
+  hierarchical regression 4 of 32 chains stuck at log density -7e4 (median
+  -529) shrank the shared step size and ruined the run; a chain that merely
+  lagged on a 204-D model made the run 4x more expensive. ``restart_outliers=
+  True`` moves flagged chains onto healthy ones after the first warmup phase:
+  it fixed both cases, and is a bit-for-bit no-op when nothing is flagged
+  (114 tests, all benchmark targets and seeds). It is opt-in because a
+  genuine broad mode of much lower density (e.g. 3x wider in 200 dimensions)
+  would also be flagged and removed; sampling itself is never biased by it.
 - PersistentSMC vs ChEES (``benchmarks/smc_vs_chees.py``): ChEES is 1–20x
   more efficient per gradient and faster on both devices; use SMC for the
   evidence, Bayes factors, or posteriors where chains could get trapped.

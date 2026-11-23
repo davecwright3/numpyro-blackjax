@@ -31,6 +31,53 @@ def compile_for_mcmc(
     return compiled, logdensity_fn
 
 
+def outlier_chains(logdensity: jax.Array, threshold: float) -> jax.Array:
+    """Chains whose log density is more than ``threshold`` robust standard
+    deviations (1.4826 x median absolute deviation, at least 1 nat) below the
+    median over chains: far out of the bulk, e.g. stuck where the step size
+    tuned for the others cannot move them. A genuine second mode sits within
+    tens of nats of the main one and is not flagged at the default threshold.
+    Non-finite log densities are flagged too."""
+    finite = jnp.isfinite(logdensity)
+    median = jnp.nanmedian(jnp.where(finite, logdensity, jnp.nan))
+    scale = jnp.maximum(
+        1.4826 * jnp.nanmedian(jnp.abs(jnp.where(finite, logdensity, jnp.nan) - median)), 1.0
+    )
+    return ~finite | (logdensity < median - threshold * scale)
+
+
+def restart_outliers(
+    rng_key: jax.Array, positions: Any, flagged: jax.Array, superchain_size: int | None
+) -> tuple[Any, jax.Array]:
+    """Move flagged chains onto copies of randomly chosen unflagged chains.
+
+    With superchains, a superchain with any flagged chain is restarted as a
+    whole, all its chains at one healthy chain's position, so it again shares
+    a starting point. Nothing changes unless more than half the chains are
+    healthy. Returns the new positions and the mask of restarted chains."""
+    n = flagged.shape[0]
+    if superchain_size is not None:
+        groups = flagged.reshape(-1, superchain_size).any(axis=1)
+        restart = jnp.repeat(groups, superchain_size)
+    else:
+        groups, restart = flagged, flagged
+    healthy = ~restart
+    restart = restart & (healthy.sum() > n // 2)
+    # one source chain per group, drawn among the healthy chains
+    sources = jax.random.choice(
+        rng_key, n, (groups.shape[0],), p=healthy / jnp.maximum(healthy.sum(), 1)
+    )
+    if superchain_size is not None:
+        sources = jnp.repeat(sources, superchain_size)
+    new = jax.tree.map(
+        lambda x: jnp.where(
+            restart.reshape((n,) + (1,) * (x.ndim - 1)), x[sources], x
+        ),
+        positions,
+    )
+    return new, restart
+
+
 def check_superchains(num_chains: int, superchains: int | None) -> int | None:
     """Validate ``superchains``; return the number of chains per superchain."""
     if superchains is None:
