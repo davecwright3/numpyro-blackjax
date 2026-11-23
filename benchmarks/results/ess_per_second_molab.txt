@@ -1,0 +1,41 @@
+# benchmarks/ess_per_second.py on molab: NVIDIA RTX PRO 6000 Blackwell + 20 CPU
+# cores, float64, 2026-11-23. Times are a second run (compilation cached).
+# ChEES: 4096 chains in 64 superchains, 10 draws per chain, 10 runs.
+
+== GPU
+device gpu (NVIDIA RTX PRO 6000 Blackwell Server Edition)
+target                 sampler                        min ESS  seconds     ESS/s  notes
+gaussian-5d-corr       NUTS 4 x 1000                     2371    44.61        53
+gaussian-5d-corr       ChEES 4096x10 (warmup 200)       12315     3.12      3950  ensemble ESS (median over runs); replication ESS min 9578; 40960 draws
+eight-schools-nc       NUTS 4 x 1000                     3019    14.28       211
+eight-schools-nc       ChEES 4096x10 (warmup 200)       24323     3.16      7706  ensemble ESS (median over runs); replication ESS min 18304; 40960 draws
+logistic-25d           NUTS 4 x 1000                     3502    19.12       183
+logistic-25d           ChEES 4096x10 (warmup 200)       25802     5.28      4890  ensemble ESS (median over runs); replication ESS min 14364; 40960 draws
+hier-regression-204d   NUTS 4 x 1000                      410    43.96         9
+hier-regression-204d   ChEES 4096x10 (warmup 500)        8183    18.56       441  ensemble ESS (median over runs); replication ESS min 12620; 40960 draws
+hier-regression-24d    NUTS 4 x 1000                     1083    29.45        37
+hier-regression-24d    ChEES 4096x10 (warmup 200)       10827     3.89      2782  ensemble ESS (median over runs); replication ESS min 11091; 40960 draws
+== CPU
+device cpu (cpu)
+target                 sampler                        min ESS  seconds     ESS/s  notes
+gaussian-5d-corr       NUTS 4 x 1000                     2368     2.61       906
+eight-schools-nc       NUTS 4 x 1000                     3035     0.83      3666
+logistic-25d           NUTS 4 x 1000                     3532     3.07      1152
+hier-regression-204d   NUTS 4 x 1000                      421     4.49        94
+hier-regression-24d    NUTS 4 x 1000                      931     1.24       748
+
+== CPU, parallel chains (XLA_FLAGS=--xla_force_host_platform_device_count=20)
+device cpu (cpu)
+target                 sampler                        min ESS  seconds     ESS/s  notes
+gaussian-5d-corr       NUTS 4 x 1000 (parallel)          2389     1.56      1528
+eight-schools-nc       NUTS 4 x 1000 (parallel)          2606     2.23      1167
+logistic-25d           NUTS 4 x 1000 (parallel)          3803     2.68      1420
+hier-regression-204d   NUTS 4 x 1000 (parallel)           434     3.71       117
+hier-regression-24d    NUTS 4 x 1000 (parallel)           949     2.72       349
+device cpu (cpu)
+target                 sampler                        min ESS  seconds     ESS/s  notes
+gaussian-5d-corr       NUTS 20 x 1000 (parallel)        11117     6.74      1649
+eight-schools-nc       NUTS 20 x 1000 (parallel)        14218     2.21      6435
+logistic-25d           NUTS 20 x 1000 (parallel)        19705     3.20      6152
+hier-regression-204d   NUTS 20 x 1000 (parallel)         1897     4.31       440
+hier-regression-24d    NUTS 20 x 1000 (parallel)         4655     2.85      1634
