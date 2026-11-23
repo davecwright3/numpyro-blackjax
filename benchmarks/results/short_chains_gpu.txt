@@ -1,0 +1,26 @@
+# benchmarks/short_chains.py on molab (NVIDIA RTX PRO 6000 Blackwell), float64,
+# 2026-11-23. One seed per row; seconds are a second run (compilation cached).
+# grads/chain includes warmup. Errors are against NUTS 4 x 5000 references.
+
+device NVIDIA RTX PRO 6000 Blackwell Server Edition, 4096 chains in 64 superchains
+target                 warmup draws  seconds grads/chain nested rhat max|dmean|/sd max sd err  notes
+gaussian-5d-corr          200    10     2.57        1354       1.002         0.038      0.009  step 0.356, L 6.1, div 0
+gaussian-5d-corr          500    10     5.67        3057       1.002         0.028      0.006  step 0.38, L 5.7, div 0
+gaussian-5d-corr         1000    10    10.73        5703       1.002         0.042      0.010  step 0.376, L 5.8, div 0
+eight-schools-nc          200    10     2.47         977       1.002         0.021      0.013  step 0.22, L 8.5, div 0
+eight-schools-nc          500    10     5.51        2263       1.002         0.019      0.011  step 0.22, L 8.5, div 0
+eight-schools-nc         1000    10    10.31        4266       1.001         0.017      0.017  step 0.228, L 8.2, div 0
+logistic-25d              200    10     3.94         839       1.002         0.016      0.016  step 0.438, L 6.0, div 0
+logistic-25d              500    10     9.63        1849       1.002         0.015      0.017  step 0.481, L 5.5, div 0
+logistic-25d             1000    10    17.57        3452       1.002         0.015      0.014  step 0.481, L 5.5, div 0
+hier-regression-204d      200    10    15.26        9133       1.002         0.021      0.032  step 0.0387, L 171.2, div 0
+hier-regression-204d      500    10    17.20        8000       1.003         0.028      0.029  step 0.307, L 19.2, div 0
+hier-regression-204d     1000    10    31.41       15436       1.003         0.021      0.033  step 0.314, L 18.8, div 0
+hier-regression-24d       200    10     3.77        2062       1.002         0.023      0.025  step 0.265, L 14.4, div 0
+hier-regression-24d       500    10     7.42        4301       1.002         0.016      0.026  step 0.305, L 12.5, div 0
+hier-regression-24d      1000    10    11.10        6900       1.002         0.023      0.028  step 0.333, L 11.4, div 0
+== 1000 draws for comparison
+device NVIDIA RTX PRO 6000 Blackwell Server Edition, 4096 chains in 64 superchains
+target                 warmup draws  seconds grads/chain nested rhat max|dmean|/sd max sd err  notes
+logistic-25d             1000  1000    24.00        6669       1.000         0.010      0.020  step 0.481, L 5.5, div 0
+hier-regression-204d     1000  1000    45.75       25138       1.000         0.016      0.031  step 0.32, L 18.5, div 0
