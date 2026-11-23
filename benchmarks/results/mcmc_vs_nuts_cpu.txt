@@ -1,0 +1,19 @@
+An NVIDIA GPU may be present on this machine, but a CUDA-enabled jaxlib is not installed. Falling back to cpu.
+device cpu
+target                 sampler     min ESS  grads/ESS  seconds    ESS/s  max|dmean|/sd  notes
+gaussian-5d-corr       NUTS x4        2284       21.8      5.0      455              -
+gaussian-5d-corr       ChEES x64     19288       11.1      1.9    10412          0.028  acc 0.84, div 0, L 5.6
+gaussian-5d-corr       NUTS x4        2423       19.8      2.4     1016              -
+gaussian-5d-corr       ChEES x64     18846       11.4      1.5    12822          0.036  acc 0.85, div 0, L 5.7
+eight-schools-nc       NUTS x4        2989       12.8      5.7      528              -
+eight-schools-nc       ChEES x64     24890        8.8      3.1     8097          0.030  acc 0.95, div 0, L 5.8
+eight-schools-nc       NUTS x4        3028       12.0      4.1      743              -
+eight-schools-nc       ChEES x64     24183        8.7      2.5     9797          0.033  acc 0.95, div 0, L 5.5
+logistic-25d           NUTS x4        3642       14.2      9.1      398              -
+logistic-25d           ChEES x64     27564        7.6      7.8     3549          0.042  acc 0.79, div 0, L 5.5
+logistic-25d           NUTS x4        4005       13.1      7.4      539              -
+logistic-25d           ChEES x64     26886        7.7      8.2     3263          0.038  acc 0.79, div 0, L 5.5
+hier-regression-204d   NUTS x4         398      151.0      9.4       42              -
+hier-regression-204d   ChEES x64     13219       45.5     47.9      276          0.067  acc 0.80, div 0, L 17.8
+hier-regression-204d   NUTS x4         247      242.9      7.5       33              -
+hier-regression-204d   ChEES x64     13516       43.9     76.5      177          0.040  acc 0.78, div 0, L 17.5

@@ -3,7 +3,8 @@
 Blackjax samplers for any NumPyro model. Currently: adaptive tempered SMC and
 persistent sampling, with population-tuned HMC moves, a global move for
 multimodal posteriors, evidence estimates, and tempering between two models
-for Bayes factors.
+for Bayes factors; and ensemble MCMC (ChEES, MEADS) running many chains in
+lockstep.
 
 ## Install and test
 
@@ -69,6 +70,30 @@ Both accept:
   ``gmm_move(sites=[...])`` with the few multimodal sites.
 - ``mutation=hmc_mutation(...)`` for full control of the move.
 
+## Ensemble MCMC
+
+```python
+from numpyro_blackjax_samplers import ChEES
+
+result = ChEES(model, num_chains=64, num_warmup=1000, num_samples=1000).run(key, y)
+result.print_summary()        # r_hat, n_eff, divergences
+result.get_samples()          # constrained; works with Predictive
+```
+
+- **``ChEES``** (recommended): HMC whose step size and jittered trajectory
+  length are tuned across all chains. Every chain does the same work per
+  transition, so many chains vectorise well (NUTS does not). Warmup runs in
+  two phases; the second restarts the adaptation from chains already in the
+  posterior (see the class docstring). On the benchmarks it needs 1.4–5x fewer
+  gradients per effective sample than NumPyro NUTS and gives 5–25x the
+  effective samples per second on CPU (``benchmarks/mcmc_vs_nuts.py``).
+- **``MEADS``**: generalized HMC with ensemble heuristics; usually worse than
+  ChEES.
+- Chains start uniform in (-2, 2) in unconstrained space (NumPyro's default);
+  ``init=`` also takes ``"prior"``, a previous result, or a dict.
+- An ``MCMCResult`` can seed a tempered path:
+  ``TemperedSMC(model, reference=reference_model, init=mcmc_result_of_reference)``.
+
 ## Bayes factors by tempering between models
 
 ```python
@@ -98,6 +123,7 @@ estimate is much less noisy than the difference of two separate evidences.
 | ``src/numpyro_blackjax_samplers/model.py`` | prior/likelihood split, reference paths |
 | ``.../geometry.py``, ``kernels.py``, ``gmm.py`` | metrics, HMC mutation, global move |
 | ``.../smc/`` | tempered and persistent SMC steps and runners |
+| ``.../mcmc/`` | ensemble MCMC: ChEES, MEADS |
 | ``benchmarks/`` | Phase 4 multimodal benchmarks; results in ``benchmarks/results/`` |
 | ``examples/cw_discovery.py`` | CW search with Discovery, decentered coefficient likelihood by default (``pixi run -e examples``) |
 | ``tempered_smc_numpyro_plan_v2.md`` | design decisions and status |

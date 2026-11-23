@@ -32,6 +32,17 @@ class ChEES:
     (unlike NUTS). Sampling then continues with the tuned parameters fixed.
     Wraps :func:`blackjax.chees_adaptation` and :func:`blackjax.dynamic_hmc`.
 
+    Warmup runs in two phases. The first (``first_phase_fraction`` of
+    ``num_warmup``, at most ``first_phase_max_leapfrog_steps`` per
+    transition) only brings the chains into the posterior. The second starts a
+    fresh adaptation from there. A single warmup from dispersed starting
+    points estimates the diagonal metric from chains that are still
+    contracting; on a 204-dimensional hierarchical regression this left the
+    step size at 0.01 (NUTS: 0.25) and the trajectory at 750 leapfrog steps,
+    and a longer warmup did not recover. Restarting gave step size 0.32, 18
+    leapfrog steps and 3.5x fewer gradients per effective sample than NUTS;
+    on small targets it changes nothing.
+
     Parameters
     ----------
     model
@@ -47,7 +58,9 @@ class ChEES:
     learning_rate
         Adam learning rate for the trajectory length (the paper's 0.025).
     target_acceptance_rate
-        Dual-averaging target.
+        Dual-averaging target for the *harmonic* mean of the chains'
+        acceptance probabilities (the paper's choice). The arithmetic mean
+        reported in the result is therefore higher, typically 0.8-0.9.
     mass_matrix
         ``"diagonal"`` (default): a diagonal inverse mass matrix estimated
         from all chains over the second half of warmup, plus Blackjax's
@@ -59,6 +72,12 @@ class ChEES:
         Upper bound on leapfrog steps per transition.
     decay_rate
         Weight of recent iterations in the moving averages of the tuned values.
+    first_phase_fraction
+        Share of ``num_warmup`` spent in the first warmup phase; 0 gives a
+        single Blackjax warmup.
+    first_phase_max_leapfrog_steps
+        Cap on leapfrog steps per transition in the first phase, which keeps it
+        cheap if its adaptation goes astray.
     init
         Where the chains start. ``"uniform"`` (default): uniform in ``(-2, 2)``
         in unconstrained space, NumPyro's default for NUTS; spread out enough
@@ -86,6 +105,8 @@ class ChEES:
         jitter_amount: float = 1.0,
         max_leapfrog_steps: int = 1000,
         decay_rate: float = 0.5,
+        first_phase_fraction: float = 0.5,
+        first_phase_max_leapfrog_steps: int = 64,
         init: Any = "uniform",
         prior_factor_sites: tuple[str, ...] = (),
     ):
@@ -105,6 +126,10 @@ class ChEES:
         self.jitter_amount = jitter_amount
         self.max_leapfrog_steps = max_leapfrog_steps
         self.decay_rate = decay_rate
+        if not 0.0 <= first_phase_fraction < 1.0:
+            raise ValueError("first_phase_fraction must be in [0, 1).")
+        self.first_phase_fraction = first_phase_fraction
+        self.first_phase_max_leapfrog_steps = first_phase_max_leapfrog_steps
         self.init = init
         self.prior_factor_sites = tuple(prior_factor_sites)
 
@@ -116,29 +141,46 @@ class ChEES:
         init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
         positions = starting_positions(compiled, self.init, init_key, self.num_chains)
 
-        warmup = blackjax.chees_adaptation(
-            logdensity_fn,
-            self.num_chains,
-            jitter_amount=self.jitter_amount,
-            target_acceptance_rate=self.target_acceptance_rate,
-            decay_rate=self.decay_rate,
-            max_leapfrog_steps=self.max_leapfrog_steps,
-            mass_matrix_estimation=self.mass_matrix,
-            adaptation_info_fn=get_filter_adapt_info_fn(
-                info_keys={"acceptance_rate"}, adapt_state_keys={"step_size"}
-            ),
-        )
+        def warmup(max_leapfrog_steps):
+            return blackjax.chees_adaptation(
+                logdensity_fn,
+                self.num_chains,
+                jitter_amount=self.jitter_amount,
+                target_acceptance_rate=self.target_acceptance_rate,
+                decay_rate=self.decay_rate,
+                max_leapfrog_steps=max_leapfrog_steps,
+                mass_matrix_estimation=self.mass_matrix,
+                adaptation_info_fn=get_filter_adapt_info_fn(
+                    info_keys={"acceptance_rate"}, adapt_state_keys={"step_size"}
+                ),
+            )
 
-        @jax.jit
-        def run(warmup_key, sample_key, positions):
-            (states, parameters), info = warmup.run(
-                warmup_key,
+        first_steps = int(self.first_phase_fraction * self.num_warmup)
+        second_steps = self.num_warmup - first_steps
+
+        def adapt(key, positions, num_steps, max_leapfrog_steps):
+            return warmup(max_leapfrog_steps).run(
+                key,
                 positions,
                 self.initial_step_size,
                 optax.adam(self.learning_rate),
-                self.num_warmup,
+                num_steps,
                 max_sampling_steps=self.num_samples * self.thinning,
             )
+
+        @jax.jit
+        def run(warmup_key, sample_key, positions):
+            first_key, second_key = jax.random.split(warmup_key)
+            traces = []
+            if first_steps > 0:
+                cap = min(self.first_phase_max_leapfrog_steps, self.max_leapfrog_steps)
+                (states, _), info = adapt(first_key, positions, first_steps, cap)
+                positions = states.position
+                traces.append(info)
+            (states, parameters), info = adapt(
+                second_key, positions, second_steps, self.max_leapfrog_steps
+            )
+            traces.append(info)
             kernel = blackjax.dynamic_hmc(logdensity_fn, **parameters)
             _, draws = sample_chains(
                 sample_key, kernel.step, states, self.num_samples, self.thinning
@@ -151,8 +193,8 @@ class ChEES:
                 "trajectory_length": num_leapfrog_steps * parameters["step_size"],
             }
             warmup_info = (
-                jnp.mean(info.info.acceptance_rate, axis=1),
-                info.adaptation_state.step_size,
+                jnp.concatenate([jnp.mean(t.info.acceptance_rate, axis=1) for t in traces]),
+                jnp.concatenate([t.adaptation_state.step_size for t in traces]),
             )
             return tuned, warmup_info, draws
 
