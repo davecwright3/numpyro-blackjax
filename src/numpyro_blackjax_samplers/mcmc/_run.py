@@ -115,22 +115,105 @@ def check_superchains(num_chains: int, superchains: int | None) -> int | None:
     return num_chains // superchains
 
 
+PATHFINDER_MAX_PATHS = 8  # default number of paths without superchains
+PATHFINDER_MAXITER = 100
+PATHFINDER_ELBO_SAMPLES = 32
+PATHFINDER_BATCH = 8  # paths run at once, and ELBO entries / evaluations per batch
+# Blackjax's L-BFGS stops when |f_k - f_{k+1}| / max(|f_k|, |f_{k+1}|, 1) < ftol:
+# relative, so its default 1e-5 stops a model with log density ~8e6 while each
+# step still gains ~80 nats (67-pulsar PTA: 3-7 of 100 iterations, chains 60
+# posterior sds out). A tiny ftol leaves maxiter / gtol to decide.
+PATHFINDER_FTOL = 1e-12
+
+
+def pathfinder_positions(
+    compiled: CompiledModel,
+    logdensity_fn: Callable | None,
+    rng_key: jax.Array,
+    num_points: int,
+    num_paths: int,
+) -> Any:
+    """``num_points`` starting points from ``num_paths`` independent Pathfinder
+    runs (Zhang et al. 2022), each from a uniform(-2, 2) start; point i is a
+    draw from path ``i % num_paths``'s Gaussian approximation. A point whose
+    log density is not finite falls back to its path's uniform start.
+
+    Pathfinder is an L-BFGS run that keeps the best Gaussian approximation
+    along its path: a few hundred gradients per path. Its draws put the chains
+    near the posterior from the start, so the adaptation estimates the mass
+    matrix from settled chains."""
+    from blackjax.vi import pathfinder
+
+    if logdensity_fn is None:
+        raise ValueError("init='pathfinder' needs the log density.")
+    start_key, path_key, draw_key = jax.random.split(rng_key, 3)
+    starts = starting_positions(compiled, "uniform", start_key, num_paths)
+    _, unravel = ravel_pytree(compiled.prototype)
+    flat_starts = jax.vmap(lambda p: ravel_pytree(p)[0])(starts)
+
+    def flat_logdensity(x):
+        return logdensity_fn(unravel(x))
+
+    def one_path(args):
+        key, x0 = args
+        state, _ = pathfinder.approximate(
+            key, flat_logdensity, x0, num_samples=PATHFINDER_ELBO_SAMPLES,
+            maxiter=PATHFINDER_MAXITER, batch_size=PATHFINDER_BATCH,
+            ftol=PATHFINDER_FTOL,
+        )
+        return state
+
+    @jax.jit
+    def run(path_key, draw_key, flat_starts):
+        states = jax.lax.map(
+            one_path, (jax.random.split(path_key, num_paths), flat_starts),
+            batch_size=PATHFINDER_BATCH,
+        )
+        path = jnp.arange(num_points) % num_paths
+
+        def draw(key, i):
+            x, _ = pathfinder.sample(key, jax.tree.map(lambda a: a[i], states))
+            return x
+
+        x = jax.vmap(draw)(jax.random.split(draw_key, num_points), path)
+        ok = jnp.isfinite(jax.lax.map(flat_logdensity, x, batch_size=PATHFINDER_BATCH))
+        ok &= jnp.all(jnp.isfinite(x), axis=1)
+        return jnp.where(ok[:, None], x, flat_starts[path])
+
+    return jax.vmap(unravel)(run(path_key, draw_key, flat_starts))
+
+
 def starting_positions(
     compiled: CompiledModel,
     init: Any,
     rng_key: jax.Array,
     num_chains: int,
     superchains: int | None = None,
+    logdensity_fn: Callable | None = None,
 ) -> Any:
     """Starting positions, leaves ``(num_chains, ...)``; see the samplers' ``init``.
 
     With ``superchains=K``, K points are drawn and chains ``k*M .. (k+1)*M - 1``
     all start at point k (M = num_chains // K), the layout nested R-hat needs.
+    ``init="pathfinder"`` needs ``logdensity_fn``; with superchains each
+    superchain's point comes from its own path.
     """
+    if isinstance(init, str) and init == "pathfinder" and logdensity_fn is None:
+        raise ValueError("init='pathfinder' needs the log density.")
     if superchains is not None:
         size = num_chains // superchains
-        points = starting_positions(compiled, init, rng_key, superchains)
+        if isinstance(init, str) and init == "pathfinder":
+            points = pathfinder_positions(
+                compiled, logdensity_fn, rng_key, superchains, superchains
+            )
+        else:
+            points = starting_positions(compiled, init, rng_key, superchains)
         return jax.tree.map(lambda x: jnp.repeat(x, size, axis=0), points)
+    if isinstance(init, str) and init == "pathfinder":
+        return pathfinder_positions(
+            compiled, logdensity_fn, rng_key, num_chains,
+            min(num_chains, PATHFINDER_MAX_PATHS),
+        )
     if isinstance(init, str):
         if init == "uniform":
             leaves, treedef = jax.tree.flatten(compiled.prototype)
@@ -144,7 +227,9 @@ def starting_positions(
             return jax.tree.unflatten(treedef, draws)
         if init == "prior":
             return compiled.sample_prior(rng_key, num_chains)
-        raise ValueError(f"init must be 'uniform', 'prior', a result or a dict; got {init!r}.")
+        raise ValueError(
+            f"init must be 'uniform', 'prior', 'pathfinder', a result or a dict; got {init!r}."
+        )
     return jax.tree.map(lambda x: x[0], initial_particles(init, rng_key, 1, num_chains))
 
 

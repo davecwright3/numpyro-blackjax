@@ -89,8 +89,15 @@ class ChEES:
         for ``r_hat`` to mean something, without the far tails of a broad
         prior. ``"prior"``: prior draws (more dispersed; MEADS's step-size
         heuristic can collapse when the prior is much wider than the
-        posterior). Or draws from a previous result (SMC or MCMC) or a dict of
-        unconstrained positions with leaves ``(n, ...)``.
+        posterior). ``"pathfinder"``: draws from Pathfinder runs (Zhang et al.
+        2022) started uniformly as above, one path per superchain or up to 8
+        paths. Its Gaussian sits near the posterior mode: good when the mode is
+        in the bulk (fixed stuck chains on a 24-D hierarchical model), bad when
+        it is not (a 4298-D PTA noise model, whose mode is hundreds of
+        posterior sds out in some red-noise parameters: ChEES collapsed). Or
+        draws from a previous result
+        (SMC or MCMC) or a dict of unconstrained positions with leaves
+        ``(n, ...)``.
     outlier_threshold
         Chains whose log density at the end of a warmup phase is this many
         robust standard deviations below the median over chains are flagged
@@ -179,7 +186,8 @@ class ChEES:
         )
         init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
         positions = starting_positions(
-            compiled, self.init, init_key, self.num_chains, self.superchains
+            compiled, self.init, init_key, self.num_chains, self.superchains,
+            logdensity_fn,
         )
         logdensity_fn, positions, unflatten_draws = flatten_if_needed(
             compiled, logdensity_fn, positions
