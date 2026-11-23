@@ -4,7 +4,7 @@ Blackjax samplers for any NumPyro model. Currently: adaptive tempered SMC and
 persistent sampling, with population-tuned HMC moves, a global move for
 multimodal posteriors, evidence estimates, and tempering between two models
 for Bayes factors; and ensemble MCMC (ChEES, MEADS) running many chains in
-lockstep.
+lockstep, and LAPS (ensemble MCLMC).
 
 ## Install and test
 
@@ -89,6 +89,17 @@ result.get_samples()          # constrained; works with Predictive
   effective samples per second on CPU (``benchmarks/mcmc_vs_nuts.py``).
 - **``MEADS``**: generalized HMC with ensemble heuristics; usually worse than
   ChEES.
+- **``LAPS``**: unadjusted then Metropolis-adjusted microcanonical Langevin
+  over thousands of chains; the draws are the chains' final states
+  (``EnsembleResult``, one draw per chain, no r_hat). Few sequential
+  gradients per chain, so it suits a GPU with many chains; on CPU it costs far
+  more total gradients per draw than ChEES. Its burn-in is unpreconditioned:
+  posteriors with very different scales need a larger ``num_burn_in``, and a
+  warning is raised when the final acceptance shows it had not converged.
+  Needs at least two dimensions.
+- On GPUs in float32, set ``jax.config.update("jax_default_matmul_precision",
+  "highest")``: TF32 matrix products biased every sampler on an
+  ill-conditioned target.
 - Chains start uniform in (-2, 2) in unconstrained space (NumPyro's default);
   ``init=`` also takes ``"prior"``, a previous result, or a dict.
 - An ``MCMCResult`` can seed a tempered path:
@@ -123,7 +134,7 @@ estimate is much less noisy than the difference of two separate evidences.
 | ``src/numpyro_blackjax_samplers/model.py`` | prior/likelihood split, reference paths |
 | ``.../geometry.py``, ``kernels.py``, ``gmm.py`` | metrics, HMC mutation, global move |
 | ``.../smc/`` | tempered and persistent SMC steps and runners |
-| ``.../mcmc/`` | ensemble MCMC: ChEES, MEADS |
+| ``.../mcmc/`` | ensemble MCMC: ChEES, MEADS, LAPS |
 | ``benchmarks/`` | Phase 4 multimodal benchmarks; results in ``benchmarks/results/`` |
 | ``examples/cw_discovery.py`` | CW search with Discovery, decentered coefficient likelihood by default (``pixi run -e examples``) |
 | ``tempered_smc_numpyro_plan_v2.md`` | design decisions and status |

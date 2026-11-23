@@ -10,7 +10,7 @@ import jax
 import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 
-__all__ = ["MCMCResult", "PersistentSMCResult", "TemperedSMCResult"]
+__all__ = ["EnsembleResult", "MCMCResult", "PersistentSMCResult", "TemperedSMCResult"]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -313,3 +313,59 @@ class MCMCResult:
             samples = {k: samples[k] for k in sites}
         print_summary(samples, prob=prob, group_by_chain=True)
         print(f"Number of divergences: {int(self.num_divergent)}")
+
+
+@dataclasses.dataclass(frozen=True)
+class EnsembleResult:
+    """Output of an ensemble sampler whose draws are its chains' final states
+    (:class:`~numpyro_blackjax_samplers.LAPS`).
+
+    Attributes
+    ----------
+    positions
+        One draw per chain in unconstrained space, keyed by site, with leaves
+        of shape ``(num_chains, ...)``.
+    parameters
+        Tuned values at the end of the run (step size, steps per sample,
+        trajectory length).
+    num_gradients
+        Gradient evaluations per chain.
+    diagnostics
+        The sampler's own per-step histories, as NumPy arrays keyed by phase
+        and name (for LAPS: Blackjax's ``phase_1`` / ``phase_2`` info, e.g.
+        ``equi_diag``, ``R_max``, ``step_size``, ``acc_prob``).
+    """
+
+    positions: Any
+    parameters: dict
+    num_gradients: int
+    diagnostics: dict
+    _constrain: Callable = dataclasses.field(repr=False)
+
+    @property
+    def num_chains(self) -> int:
+        return jax.tree.leaves(self.positions)[0].shape[0]
+
+    def get_samples(self) -> dict[str, jax.Array]:
+        """Draws in constrained space, including deterministic sites, with
+        leading axis ``num_chains``; can be passed to ``Predictive``."""
+        return self._constrain(self.positions)
+
+    def summary(self, sites=None, prob: float = 0.9) -> dict:
+        """Mean, standard deviation, median and central ``prob`` interval per
+        site. There is one draw per chain, so no r_hat or n_eff: convergence
+        is judged from ``diagnostics`` (and from agreement between runs)."""
+        samples = self.get_samples()
+        if sites is not None:
+            samples = {k: samples[k] for k in sites}
+        low, high = (1 - prob) / 2, (1 + prob) / 2
+        return {
+            k: {
+                "mean": jnp.mean(v, 0),
+                "std": jnp.std(v, 0),
+                "median": jnp.median(v, 0),
+                f"{100 * low:.1f}%": jnp.quantile(v, low, axis=0),
+                f"{100 * high:.1f}%": jnp.quantile(v, high, axis=0),
+            }
+            for k, v in samples.items()
+        }
