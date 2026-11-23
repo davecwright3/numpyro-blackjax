@@ -30,9 +30,13 @@ class LAPS:
     suggests at least 128-256; 1000s on a GPU). Wraps
     :func:`blackjax.adaptation.laps.laps`.
 
-    Benchmarks elsewhere found LAPS reaches moderate accuracy with several
-    times fewer gradients than ChEES, but converges more slowly to tight
-    tolerances. On GPUs with float32, set
+    Experimental. On this package's CPU benchmarks LAPS spent 2200-3000
+    gradients per chain for its one draw per chain, while ChEES chains of
+    similar length gave hundreds of effective samples each; it has not been
+    tested on a GPU. (A separate benchmark found LAPS reaches moderate
+    ensemble accuracy from a poor start in fewer gradients per chain than
+    ChEES, which measures convergence speed, not cost per draw.) On GPUs with
+    float32, set
     ``jax.config.update("jax_default_matmul_precision", "highest")``: TF32
     matrix products biased every sampler tested on an ill-conditioned target.
 

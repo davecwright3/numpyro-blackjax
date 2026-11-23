@@ -4,7 +4,7 @@ Blackjax samplers for any NumPyro model. Currently: adaptive tempered SMC and
 persistent sampling, with population-tuned HMC moves, a global move for
 multimodal posteriors, evidence estimates, and tempering between two models
 for Bayes factors; and ensemble MCMC (ChEES, MEADS) running many chains in
-lockstep, and LAPS (ensemble MCLMC).
+lockstep; LAPS (ensemble MCLMC) is experimental.
 
 ## Install and test
 
@@ -89,11 +89,13 @@ result.get_samples()          # constrained; works with Predictive
   effective samples per second on CPU (``benchmarks/mcmc_vs_nuts.py``).
 - **``MEADS``**: generalized HMC with ensemble heuristics; usually worse than
   ChEES.
-- **``LAPS``**: unadjusted then Metropolis-adjusted microcanonical Langevin
-  over thousands of chains; the draws are the chains' final states
-  (``EnsembleResult``, one draw per chain, no r_hat). Few sequential
-  gradients per chain, so it suits a GPU with many chains; on CPU it costs far
-  more total gradients per draw than ChEES. Its burn-in is unpreconditioned:
+- **``LAPS``** (experimental): unadjusted then Metropolis-adjusted
+  microcanonical Langevin over many chains; the draws are the chains' final
+  states (``EnsembleResult``, one draw per chain, no r_hat). Not competitive
+  on our benchmarks: 2200-3000 gradients per chain for one draw each, while
+  ChEES chains of similar length give hundreds of effective samples each
+  (``benchmarks/results/mcmc_vs_nuts_laps_cpu.txt``). Untested on GPU. Its
+  burn-in is unpreconditioned:
   posteriors with very different scales need a larger ``num_burn_in``, and a
   warning is raised when the final acceptance shows it had not converged.
   Needs at least two dimensions.

@@ -265,6 +265,8 @@ class MCMCResult:
     warmup_acceptance_rate: jax.Array
     warmup_step_size: jax.Array
     _constrain: Callable = dataclasses.field(repr=False)
+    #: gradient evaluations per chain during warmup
+    num_warmup_gradients: Any = None
 
     @property
     def num_chains(self) -> int:

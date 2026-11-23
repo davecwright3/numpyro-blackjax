@@ -151,7 +151,8 @@ class ChEES:
                 max_leapfrog_steps=max_leapfrog_steps,
                 mass_matrix_estimation=self.mass_matrix,
                 adaptation_info_fn=get_filter_adapt_info_fn(
-                    info_keys={"acceptance_rate"}, adapt_state_keys={"step_size"}
+                    info_keys={"acceptance_rate", "num_integration_steps"},
+                    adapt_state_keys={"step_size"},
                 ),
             )
 
@@ -195,10 +196,11 @@ class ChEES:
             warmup_info = (
                 jnp.concatenate([jnp.mean(t.info.acceptance_rate, axis=1) for t in traces]),
                 jnp.concatenate([t.adaptation_state.step_size for t in traces]),
+                sum(jnp.sum(jnp.mean(t.info.num_integration_steps, axis=1)) for t in traces),
             )
             return tuned, warmup_info, draws
 
-        tuned, (warmup_accept, warmup_step_size), draws = run(
+        tuned, (warmup_accept, warmup_step_size, warmup_gradients), draws = run(
             warmup_key, sample_key, positions
         )
         positions, accept, divergent, steps = draws
@@ -211,4 +213,5 @@ class ChEES:
             warmup_acceptance_rate=warmup_accept,
             warmup_step_size=warmup_step_size,
             _constrain=compiled.constrain,
+            num_warmup_gradients=float(warmup_gradients),
         )

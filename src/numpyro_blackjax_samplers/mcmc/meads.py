@@ -144,4 +144,5 @@ class MEADS:
             warmup_acceptance_rate=warmup_accept,
             warmup_step_size=warmup_step_size,
             _constrain=compiled.constrain,
+            num_warmup_gradients=float(self.num_warmup),  # one leapfrog step per transition
         )
