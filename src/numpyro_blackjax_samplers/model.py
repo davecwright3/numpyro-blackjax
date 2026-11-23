@@ -29,6 +29,9 @@ from numpyro_blackjax_samplers._compat import jacobian_site_name, unconstrain_re
 
 __all__ = ["CompiledModel", "compile_model", "compile_path"]
 
+#: Draws constrained per vectorised chunk in CompiledModel.constrain.
+CONSTRAIN_BATCH_SIZE = 4096
+
 Position = dict[str, jax.Array]
 
 
@@ -252,15 +255,20 @@ def compile_model(
 
     # ---- back to constrained space ---------------------------------------
 
-    def constrain(positions: Position) -> dict[str, jax.Array]:
+    def constrain_one(position: Position) -> dict[str, jax.Array]:
         return constrain_fn(
-            model,
-            model_args,
-            model_kwargs,
-            positions,
-            return_deterministic=True,
-            batch_ndims=1,
+            model, model_args, model_kwargs, position, return_deterministic=True
         )
+
+    # Chunked: constraining runs the whole model, likelihood included, so one
+    # vmap over every draw needs (draws x data) memory (61 GB for 4M draws of
+    # a 2000-row logistic regression). lax.map bounds it by the chunk size.
+    constrain_chunked = jax.jit(
+        lambda positions: jax.lax.map(constrain_one, positions, batch_size=CONSTRAIN_BATCH_SIZE)
+    )
+
+    def constrain(positions: Position) -> dict[str, jax.Array]:
+        return constrain_chunked(positions)
 
     # ---- layout in ravel order (dict pytrees flatten in sorted-key order) -
 

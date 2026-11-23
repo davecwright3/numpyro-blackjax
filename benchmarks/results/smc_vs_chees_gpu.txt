@@ -1,0 +1,92 @@
+# NVIDIA RTX PRO 6000 Blackwell (96 GB), molab, 2026-11-23. JAX 0.12.1,
+# NumPyro 0.22.0, Blackjax 58dcc8bc7. ESSrep from 4 runs is rough (factor ~2).
+# s/run is the median over runs; runs 2-4 hit the compilation cache.
+# Crashes in the first head-to-head (logistic at ChEES 4096 / SMC 65536) were
+# CompiledModel.constrain running the model over all draws at once; fixed by
+# chunking, then rerun below. PersistentSMC 65536 on hier-regression-204d is
+# out of memory: it stores every particle of all 81 temperatures.
+
+### Throughput sweep (gpu_throughput.py), float32 then float64
+device NVIDIA RTX PRO 6000 Blackwell Server Edition, float32
+target                 sampler                 seconds      grads    grads/s  notes
+logistic-25d           ChEES x64                  1.09   9.31e+04   8.54e+04  acc 0.82
+logistic-25d           ChEES x256                 2.93   3.69e+05   1.26e+05  acc 0.81
+logistic-25d           ChEES x1024                2.31    1.5e+06   6.49e+05  acc 0.82
+logistic-25d           ChEES x4096                5.16   6.07e+06   1.18e+06  acc 0.82
+logistic-25d           ChEES x16384              19.89   2.52e+07   1.27e+06  acc 0.85
+logistic-25d           PersistentSMC 1024         2.86   7.07e+05   2.47e+05  46 temps
+logistic-25d           PersistentSMC 4096         4.64   2.83e+06   6.09e+05  46 temps
+logistic-25d           PersistentSMC 16384       10.49   1.13e+07   1.08e+06  46 temps
+logistic-25d           PersistentSMC 65536       33.14   4.52e+07   1.36e+06  46 temps
+hier-regression-204d   ChEES x64                  1.67   3.24e+05   1.94e+05  acc 0.81
+hier-regression-204d   ChEES x256                 4.41    5.1e+06   1.16e+06  acc 0.95
+hier-regression-204d   ChEES x1024                9.39   2.17e+07   2.31e+06  acc 0.94
+hier-regression-204d   ChEES x4096               33.58      9e+07   2.68e+06  acc 0.96
+hier-regression-204d   ChEES x16384             183.86   5.66e+08   3.08e+06  acc 0.97
+hier-regression-204d   PersistentSMC 1024         3.44   2.07e+06   6.01e+05  81 temps
+hier-regression-204d   PersistentSMC 4096         5.59   8.29e+06   1.48e+06  81 temps
+hier-regression-204d   PersistentSMC 16384       14.49   3.32e+07   2.29e+06  81 temps
+hier-regression-204d   PersistentSMC 65536       49.77   1.33e+08   2.67e+06  81 temps
+device NVIDIA RTX PRO 6000 Blackwell Server Edition, float64
+target                 sampler                 seconds      grads    grads/s  notes
+logistic-25d           ChEES x64                  0.88   9.31e+04   1.06e+05  acc 0.82
+logistic-25d           ChEES x256                 1.17   3.69e+05   3.15e+05  acc 0.81
+logistic-25d           ChEES x1024                2.02    1.5e+06   7.42e+05  acc 0.82
+logistic-25d           ChEES x4096                5.14   6.07e+06   1.18e+06  acc 0.82
+logistic-25d           ChEES x16384              20.08   2.52e+07   1.26e+06  acc 0.85
+logistic-25d           PersistentSMC 1024         3.04   7.07e+05   2.33e+05  46 temps
+logistic-25d           PersistentSMC 4096         4.51   2.83e+06   6.26e+05  46 temps
+logistic-25d           PersistentSMC 16384       10.39   1.13e+07   1.09e+06  46 temps
+logistic-25d           PersistentSMC 65536       32.94   4.52e+07   1.37e+06  46 temps
+hier-regression-204d   ChEES x64                  1.42   3.32e+05   2.34e+05  acc 0.82
+hier-regression-204d   ChEES x256                 4.44    5.7e+06   1.28e+06  acc 0.95
+hier-regression-204d   ChEES x1024                9.94    2.4e+07   2.41e+06  acc 0.96
+hier-regression-204d   ChEES x4096               31.58   8.69e+07   2.75e+06  acc 0.96
+hier-regression-204d   ChEES x16384             163.68      5e+08   3.06e+06  acc 0.96
+hier-regression-204d   PersistentSMC 1024         3.33   2.07e+06   6.21e+05  81 temps
+hier-regression-204d   PersistentSMC 4096         6.09   8.29e+06   1.36e+06  81 temps
+hier-regression-204d   PersistentSMC 16384       14.51   3.32e+07   2.29e+06  81 temps
+hier-regression-204d   PersistentSMC 65536       49.62   1.33e+08   2.67e+06  81 temps
+
+### Head-to-head (smc_vs_chees.py --runs 4), float64
+== ChEES 4096 chains
+device gpu, 4 runs per sampler
+target                 sampler          ESSrep min     med  grads/run  grads/ESS  s/run   ESS/s  bias/se  sd err  notes
+gaussian-5d-corr       ChEES x4096          995056 1833288   3.66e+07         37   11.6   85663     1.77   0.007  L 5.7
+eight-schools-nc       ChEES x4096          839248 2562006   3.69e+07         44   11.7   71527     0.84   0.012  L 8.4
+=== Source Location Trace: ===
+== PersistentSMC 16384
+device gpu, 4 runs per sampler
+target                 sampler          ESSrep min     med  grads/run  grads/ESS  s/run   ESS/s  bias/se  sd err  notes
+gaussian-5d-corr       PersistentSMC 16384      27849   40855   7.93e+06        285    2.8    9908     1.77   0.005  34 temps, ESS 59913, L 3, logZ sd 0.022
+eight-schools-nc       PersistentSMC 16384      29022  108758   7.37e+05         25    2.0   14184     0.89   0.013  3 temps, ESS 54824, L 3, logZ sd 0.006
+logistic-25d           PersistentSMC 16384      23630  158855   1.13e+07        478   11.0    2150     0.73   0.022  46 temps, ESS 59682, L 3, logZ sd 0.007
+hier-regression-24d    PersistentSMC 16384      30361   73410   7.86e+06        259    3.9    7735     0.99   0.022  30 temps, ESS 71702, L 3, logZ sd 0.021
+hier-regression-204d   PersistentSMC 16384      11652   75219   3.32e+07       2847   29.2     399     1.16   0.029  81 temps, ESS 74562, L 5, logZ sd 0.057
+== PersistentSMC 65536
+device gpu, 4 runs per sampler
+target                 sampler          ESSrep min     med  grads/run  grads/ESS  s/run   ESS/s  bias/se  sd err  notes
+gaussian-5d-corr       PersistentSMC 65536     211898  248882   3.16e+07        149    4.0   52585     1.81   0.007  34 temps, ESS 241042, L 3, logZ sd 0.011
+eight-schools-nc       PersistentSMC 65536      74052  268161   2.95e+06         40    2.2   34434     0.72   0.011  3 temps, ESS 218343, L 3, logZ sd 0.002
+=== Source Location Trace: === 
+== ChEES 64 chains (baseline)
+device gpu, 4 runs per sampler
+target                 sampler          ESSrep min     med  grads/run  grads/ESS  s/run   ESS/s  bias/se  sd err  notes
+gaussian-5d-corr       ChEES x64              9829   13785    5.4e+05         55    2.1    4723     1.30   0.006  L 5.7
+eight-schools-nc       ChEES x64             15801   44526   4.06e+05         26    1.3   11782     0.91   0.012  L 5.7
+logistic-25d           ChEES x64             11190   46255   4.93e+05         44    1.7    6645     1.10   0.018  L 5.5
+hier-regression-24d    ChEES x64             11937   28621   7.47e+05         63    2.8    4237     0.87   0.026  L 9.8
+hier-regression-204d   ChEES x64              8255   45844   1.58e+06        192    3.4    2404     1.40   0.030  L 18.2
+
+### Reruns after chunked constrain fix
+== ChEES 4096 chains
+device gpu, 4 runs per sampler
+target                 sampler          ESSrep min     med  grads/run  grads/ESS  s/run   ESS/s  bias/se  sd err  notes
+logistic-25d           ChEES x4096          476696 1577639   2.73e+07         57   25.5   18722     0.76   0.020  L 5.5
+hier-regression-24d    ChEES x4096         2234820 5939988   5.31e+07         24   15.4  145246     0.80   0.024  L 11.5
+hier-regression-204d   ChEES x4096          698031 4034639   1.03e+08        147   55.6   12558     1.13   0.030  L 18.8
+== PersistentSMC 65536
+device gpu, 4 runs per sampler
+target                 sampler          ESSrep min     med  grads/run  grads/ESS  s/run   ESS/s  bias/se  sd err  notes
+logistic-25d           PersistentSMC 65536     116743  473050   4.52e+07        387   34.3    3400     0.73   0.020  46 temps, ESS 239556, L 3, logZ sd 0.010
+hier-regression-24d    PersistentSMC 65536     176794  595247   3.15e+07        178    7.1   24912     0.80   0.024  30 temps, ESS 283210, L 3, logZ sd 0.007
