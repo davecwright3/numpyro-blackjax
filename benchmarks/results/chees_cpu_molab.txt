@@ -1,0 +1,24 @@
+# ChEES on molab's CPU (20 cores, JAX_PLATFORMS=cpu, nice 19), float64,
+# 2026-11-23: benchmarks/ess_per_second.py --samplers chees --samples 100 --runs 3.
+# Compare: NUTS 20 parallel chains on the same CPU (ess_per_second_molab.txt):
+# 1649 / 6435 / 6152 / 1634 / 440 ESS/s; ChEES 4096x100 on the GPU
+# (draws_per_chain_molab.txt): 51995 / 63265 / 39386 / 31872 / 4984 ESS/s.
+# 4096 chains skipped for hier-regression-204d (512 chains took 99 s per run).
+
+== 64 chains
+gaussian-5d-corr       ChEES 64x100 (warmup 200)         1995     1.59      1254  ensemble ESS (median over runs); replication ESS min 2140; 6400 draws
+eight-schools-nc       ChEES 64x100 (warmup 200)         2832     3.26       870  ensemble ESS (median over runs); replication ESS min 509; 6400 draws
+logistic-25d           ChEES 64x100 (warmup 200)         2887     3.31       872  ensemble ESS (median over runs); replication ESS min 1380; 6400 draws
+hier-regression-24d    ChEES 64x100 (warmup 200)         1643     3.15       522  ensemble ESS (median over runs); replication ESS min 466; 6400 draws
+hier-regression-204d   ChEES 64x100 (warmup 500)         1429    24.49        58  ensemble ESS (median over runs); replication ESS min 729; 6400 draws
+== 512 chains
+gaussian-5d-corr       ChEES 512x100 (warmup 200)       16567     1.95      8481  ensemble ESS (median over runs); replication ESS min 17087; 51200 draws
+eight-schools-nc       ChEES 512x100 (warmup 200)       24018     2.87      8361  ensemble ESS (median over runs); replication ESS min 7160; 51200 draws
+logistic-25d           ChEES 512x100 (warmup 200)       24013     7.02      3423  ensemble ESS (median over runs); replication ESS min 9930; 51200 draws
+hier-regression-24d    ChEES 512x100 (warmup 200)       13906     8.19      1698  ensemble ESS (median over runs); replication ESS min 18481; 51200 draws
+hier-regression-204d   ChEES 512x100 (warmup 500)       12003    98.84       121  ensemble ESS (median over runs); replication ESS min 6668; 51200 draws
+== 4096 chains
+gaussian-5d-corr       ChEES 4096x100 (warmup 200)     130252     2.87     45432  ensemble ESS (median over runs); replication ESS min 72673; 409600 draws
+eight-schools-nc       ChEES 4096x100 (warmup 200)     194026     4.46     43485  ensemble ESS (median over runs); replication ESS min 111049; 409600 draws
+logistic-25d           ChEES 4096x100 (warmup 200)     193349    19.23     10055  ensemble ESS (median over runs); replication ESS min 69785; 409600 draws
+hier-regression-24d    ChEES 4096x100 (warmup 200)     122187    29.13      4195  ensemble ESS (median over runs); replication ESS min 66334; 409600 draws
