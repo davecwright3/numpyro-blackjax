@@ -75,7 +75,7 @@ Both accept:
 ```python
 from numpyro_blackjax_samplers import ChEES
 
-result = ChEES(model, num_chains=64, num_warmup=1000, num_samples=1000).run(key, y)
+result = ChEES(model, num_chains=4096, num_warmup=500, num_samples=100).run(key, y)
 result.print_summary()        # r_hat, n_eff, divergences
 result.get_samples()          # constrained; works with Predictive
 ```
@@ -84,9 +84,30 @@ result.get_samples()          # constrained; works with Predictive
   length are tuned across all chains. Every chain does the same work per
   transition, so many chains vectorise well (NUTS does not). Warmup runs in
   two phases; the second restarts the adaptation from chains already in the
-  posterior (see the class docstring). On the benchmarks it needs 1.4–5x fewer
-  gradients per effective sample than NumPyro NUTS and gives 5–25x the
-  effective samples per second on CPU (``benchmarks/mcmc_vs_nuts.py``).
+  posterior (see the class docstring). Per gradient it needs 1.4–5x fewer
+  evaluations per effective sample than NumPyro NUTS; its real advantage is
+  that thousands of chains run as one batched computation.
+- **Choosing hardware and sizes** (``benchmarks/results/``, molab RTX PRO
+  6000 vs 20 CPU cores, float64, effective samples per second against NUTS
+  with 20 parallel chains on the CPU):
+  - GPU, 4096 chains, 100 draws per chain: 6–32x parallel NUTS; 1000 draws:
+    27–215x. Warmup dominates the run time, so draws are nearly free: use
+    100–1000 per chain. 10 draws per chain is only about as good as NUTS,
+    but returns a converged answer in seconds.
+  - CPU: ChEES with 4096 chains wins for cheap gradients (eight schools:
+    6.8x), modestly for moderate ones (25-D logistic, 2000 rows: 1.6x), and
+    loses for heavy ones (204-D hierarchical, 4000 rows: 0.3x). There, run
+    NUTS with parallel chains.
+  - Sequential NUTS on a GPU was 6–24x slower than on the CPU on these
+    models: one small chain cannot fill a GPU. Expect that to reverse for
+    likelihoods heavy enough that one gradient fills the device, where
+    ChEES's batching also gains less.
+  - Warmup: 200 steps sufficed on the small models; the 204-D model needed
+    500 (with 200 it tuned a tiny step size and long trajectories: correct
+    but about 9x more expensive). Check ``result.parameters``.
+- PersistentSMC vs ChEES (``benchmarks/smc_vs_chees.py``): ChEES is 1–20x
+  more efficient per gradient and faster on both devices; use SMC for the
+  evidence, Bayes factors, or posteriors where chains could get trapped.
 - **``MEADS``**: generalized HMC with ensemble heuristics; usually worse than
   ChEES.
 - **``LAPS``** (experimental): unadjusted then Metropolis-adjusted
