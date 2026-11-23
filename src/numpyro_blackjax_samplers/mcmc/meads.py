@@ -11,6 +11,7 @@ import jax.numpy as jnp
 from blackjax.adaptation.base import get_filter_adapt_info_fn
 
 from numpyro_blackjax_samplers.mcmc._run import (
+    check_superchains,
     compile_for_mcmc,
     sample_chains,
     starting_positions,
@@ -60,6 +61,14 @@ class MEADS:
         heuristic can collapse when the prior is much wider than the
         posterior). Or draws from a previous result (SMC or MCMC) or a dict of
         unconstrained positions with leaves ``(n, ...)``.
+    superchains
+        Start the chains in this many groups ("superchains"): chains
+        ``k*M .. (k+1)*M - 1`` (M = num_chains // superchains) share starting
+        point k, drawn as ``init`` says. This is the layout nested R-hat
+        (Margossian et al. 2024) needs to judge convergence from many short
+        chains; pass ``result.superchain_ids`` to ``arviz.rhat_nested``
+        (ArviZ needs at least 4 draws per chain). Default None: every chain
+        starts at its own point.
     prior_factor_sites
         Factor sites that belong to the prior (see :func:`compile_model`).
     """
@@ -78,8 +87,11 @@ class MEADS:
         low_rank_rank: int | None = None,
         low_rank_window_fraction: float = 0.5,
         init: Any = "uniform",
+        superchains: int | None = None,
         prior_factor_sites: tuple[str, ...] = (),
     ):
+        self.superchain_size = check_superchains(num_chains, superchains)
+        self.superchains = superchains
         if num_chains % num_folds:
             raise ValueError(
                 f"num_chains ({num_chains}) must be divisible by num_folds ({num_folds})."
@@ -103,7 +115,9 @@ class MEADS:
             self.model, model_args, model_kwargs, self.prior_factor_sites
         )
         init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
-        positions = starting_positions(compiled, self.init, init_key, self.num_chains)
+        positions = starting_positions(
+            compiled, self.init, init_key, self.num_chains, self.superchains
+        )
 
         warmup = blackjax.meads_adaptation(
             logdensity_fn,
@@ -144,5 +158,6 @@ class MEADS:
             warmup_acceptance_rate=warmup_accept,
             warmup_step_size=warmup_step_size,
             _constrain=compiled.constrain,
+            superchain_size=self.superchain_size,
             num_warmup_gradients=float(self.num_warmup),  # one leapfrog step per transition
         )

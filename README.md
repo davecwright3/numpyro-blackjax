@@ -104,6 +104,17 @@ result.get_samples()          # constrained; works with Predictive
   ill-conditioned target.
 - Chains start uniform in (-2, 2) in unconstrained space (NumPyro's default);
   ``init=`` also takes ``"prior"``, a previous result, or a dict.
+- Many short chains: ordinary r_hat needs each chain to mix on its own, so
+  with few draws per chain use nested R-hat (Margossian et al. 2024).
+  ``superchains=K`` starts the chains in K groups that share a starting
+  point, and ArviZ computes the statistic (at least 4 draws per chain):
+
+  ```python
+  import arviz as az
+  result = ChEES(model, num_chains=4096, superchains=64, num_samples=10).run(key, y)
+  az.rhat_nested(result.get_samples(group_by_chain=True),
+                 superchain_ids=result.superchain_ids)
+  ```
 - An ``MCMCResult`` can seed a tempered path:
   ``TemperedSMC(model, reference=reference_model, init=mcmc_result_of_reference)``.
 

@@ -31,10 +31,34 @@ def compile_for_mcmc(
     return compiled, logdensity_fn
 
 
+def check_superchains(num_chains: int, superchains: int | None) -> int | None:
+    """Validate ``superchains``; return the number of chains per superchain."""
+    if superchains is None:
+        return None
+    if superchains < 2 or num_chains % superchains or num_chains // superchains < 2:
+        raise ValueError(
+            f"superchains ({superchains}) must be at least 2 and divide num_chains "
+            f"({num_chains}) into groups of at least 2 chains."
+        )
+    return num_chains // superchains
+
+
 def starting_positions(
-    compiled: CompiledModel, init: Any, rng_key: jax.Array, num_chains: int
+    compiled: CompiledModel,
+    init: Any,
+    rng_key: jax.Array,
+    num_chains: int,
+    superchains: int | None = None,
 ) -> Any:
-    """Starting positions, leaves ``(num_chains, ...)``; see the samplers' ``init``."""
+    """Starting positions, leaves ``(num_chains, ...)``; see the samplers' ``init``.
+
+    With ``superchains=K``, K points are drawn and chains ``k*M .. (k+1)*M - 1``
+    all start at point k (M = num_chains // K), the layout nested R-hat needs.
+    """
+    if superchains is not None:
+        size = num_chains // superchains
+        points = starting_positions(compiled, init, rng_key, superchains)
+        return jax.tree.map(lambda x: jnp.repeat(x, size, axis=0), points)
     if isinstance(init, str):
         if init == "uniform":
             leaves, treedef = jax.tree.flatten(compiled.prototype)

@@ -8,6 +8,7 @@ from typing import Any
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jax.scipy.special import logsumexp
 
 __all__ = ["EnsembleResult", "MCMCResult", "PersistentSMCResult", "TemperedSMCResult"]
@@ -255,6 +256,11 @@ class MCMCResult:
         Mean acceptance probability over chains at each warmup step.
     warmup_step_size
         Step size at each warmup step (MEADS: mean over folds).
+    num_warmup_gradients
+        Gradient evaluations per chain during warmup.
+    superchain_size
+        Chains per superchain when the sampler ran with ``superchains``, else
+        None; see :attr:`superchain_ids`.
     """
 
     positions: Any
@@ -265,8 +271,8 @@ class MCMCResult:
     warmup_acceptance_rate: jax.Array
     warmup_step_size: jax.Array
     _constrain: Callable = dataclasses.field(repr=False)
-    #: gradient evaluations per chain during warmup
     num_warmup_gradients: Any = None
+    superchain_size: int | None = None
 
     @property
     def num_chains(self) -> int:
@@ -279,6 +285,16 @@ class MCMCResult:
     @property
     def num_divergent(self) -> jax.Array:
         return jnp.sum(self.is_divergent)
+
+    @property
+    def superchain_ids(self) -> np.ndarray | None:
+        """Superchain of each chain (chains of a superchain started at the same
+        point), for nested R-hat, e.g.
+        ``arviz.rhat_nested(result.get_samples(group_by_chain=True),
+        superchain_ids=result.superchain_ids)``. None without superchains."""
+        if self.superchain_size is None:
+            return None
+        return np.arange(self.num_chains) // self.superchain_size
 
     def get_samples(self, group_by_chain: bool = False) -> dict[str, jax.Array]:
         """Draws in constrained space, including deterministic sites.

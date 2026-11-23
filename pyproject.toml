@@ -3,7 +3,7 @@ authors = [{name = "David Wright", email = "dcw3.dev@gmail.com"}]
 # blackjax: needs the SMC resampling/ESS fixes that landed after 1.7.1
 # (blackjax-devs/blackjax #1050, #1052, #1054). Until a release contains them
 # the pixi environment below installs blackjax from main.
-dependencies = ["jax>=0.9.0", "numpyro>=0.22.0", "blackjax>=1.7.1"]
+dependencies = ["jax>=0.9.0", "numpyro>=0.22.0", "blackjax>=1.7.1", "arviz>=1.3"]
 name = "numpyro-blackjax-samplers"
 requires-python = ">= 3.13"
 version = "0.1.0"
