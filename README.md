@@ -105,6 +105,13 @@ result.get_samples()          # constrained; works with Predictive
   - Warmup: 200 steps sufficed on the small models; the 204-D model needed
     500 (with 200 it tuned a tiny step size and long trajectories: correct
     but about 9x more expensive). Check ``result.parameters``.
+- Heavy likelihoods: the batched gradient of a 67-pulsar PTA noise model
+  (4298 dimensions) saturates the GPU at ~64 chains, only ~10x one chain's
+  throughput (``benchmarks/results/cw_stage1_molab.txt``). Measure
+  gradients/s against the number of chains and stop where it levels off;
+  thousands of chains is right only for cheap models. On that model ChEES
+  (64 chains, with ``restart_outliers=True``) converged but reached half
+  the ESS/s of one NUTS chain.
 - Stuck chains: ChEES flags chains whose log density at the end of a warmup
   phase is far below the rest (default 20 robust sds) and warns. In a 24-D
   hierarchical regression 4 of 32 chains stuck at log density -7e4 (median
