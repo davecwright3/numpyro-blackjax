@@ -105,6 +105,23 @@ def smc_run(model, key, particles):
 
 
 NUM_MCMC_STEPS = 5  # PersistentSMC's default
+
+
+def reference(model, name, path):
+    """Posterior mean and sd of every scalar parameter from NUTS 4 x 5000,
+    cached in an npz file (NUTS is sequential and slow on a GPU)."""
+    import os
+
+    cache = dict(np.load(path)) if path and os.path.exists(path) else {}
+    if f"{name}/mean" not in cache:
+        ref, _, _ = run_nuts(model, jax.random.key(1000), chains=4, warmup=1000, samples=5000)
+        cache[f"{name}/sites"] = np.array(sorted(ref))
+        xr = flat({k: np.asarray(v).reshape((-1,) + v.shape[2:]) for k, v in ref.items()})
+        cache[f"{name}/mean"], cache[f"{name}/sd"] = xr.mean(0), xr.std(0)
+        if path:
+            np.savez(path, **cache)
+    SITES[:] = [str(s) for s in cache[f"{name}/sites"]]
+    return cache[f"{name}/mean"], cache[f"{name}/sd"]
 SITES: list[str] = []
 
 
@@ -114,6 +131,9 @@ def main():
     p.add_argument("--runs", type=int, default=8)
     p.add_argument("--chees-chains", type=int, default=64)
     p.add_argument("--particles", type=int, default=4096)
+    p.add_argument("--samplers", nargs="*", default=["chees", "smc"], choices=["chees", "smc"])
+    p.add_argument("--ref", default=None,
+                   help="npz cache of NUTS reference means/sds; computed and saved if missing")
     p.add_argument("--quick", action="store_true",
                    help="eight schools + 24-D hierarchical, 4 runs, 32 chains x 500/500, 1024 particles (~2 min)")
     a = p.parse_args()
@@ -127,14 +147,12 @@ def main():
           f"{'grads/ESS':>10s} {'s/run':>6s} {'ESS/s':>7s} {'bias/se':>8s} {'sd err':>7s}  notes")
     for name in a.targets:
         model = ALL_TARGETS[name]
-        ref, _, _ = run_nuts(model, jax.random.key(1000), chains=4, warmup=1000, samples=5000)
-        SITES[:] = list(ref)
-        xr = flat({k: np.asarray(v).reshape((-1,) + v.shape[2:]) for k, v in ref.items()})
-        ref_mean, ref_sd = xr.mean(0), xr.std(0)
-        runners = {
-            f"ChEES x{a.chees_chains}": lambda k: chees_run(model, k, a.chees_chains),
-            f"PersistentSMC {a.particles}": lambda k: smc_run(model, k, a.particles),
-        }
+        ref_mean, ref_sd = reference(model, name, a.ref)
+        runners = {}
+        if "chees" in a.samplers:
+            runners[f"ChEES x{a.chees_chains}"] = lambda k: chees_run(model, k, a.chees_chains)
+        if "smc" in a.samplers:
+            runners[f"PersistentSMC {a.particles}"] = lambda k: smc_run(model, k, a.particles)
         for label, run in runners.items():
             outs = []
             for seed in range(a.runs):
