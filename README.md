@@ -115,8 +115,9 @@ result.get_samples()          # constrained; works with Predictive
   throughput (``benchmarks/results/cw_stage1_molab.txt``). Measure
   gradients/s against the number of chains and stop where it levels off;
   thousands of chains is right only for cheap models. On that model ChEES
-  (64 chains, with ``restart_outliers=True``) converged but reached half
-  the ESS/s of one NUTS chain.
+  (64 chains, cold start, 600 warmup steps) converges (nested R-hat
+  <= 1.008) at 1-3x the ESS/s of one NUTS chain; the warmup is most of the
+  cost. Started from draws already in the posterior it reached ~30x.
 - Why the warmup is built this way. Blackjax's ChEES warmup shares one step
   size across chains from the start and pools all chains into the metric.
   From a dispersed start this failed on hierarchical and pulsar-timing
