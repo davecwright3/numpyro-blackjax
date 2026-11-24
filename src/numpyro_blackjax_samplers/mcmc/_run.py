@@ -32,17 +32,19 @@ def compile_for_mcmc(
     return compiled, logdensity_fn
 
 
-def flatten_if_needed(compiled: CompiledModel, logdensity_fn: Callable, positions: Any):
+def flatten_if_needed(
+    compiled: CompiledModel, logdensity_fn: Callable, positions: Any, force: bool = False
+):
     """Work around Blackjax's ensemble adaptations (ChEES, MEADS), which
     assume every position leaf is at most a vector per chain: with a site of
     two or more dimensions per chain, ``chees_adaptation`` fails to broadcast
     (seen on a pulsar-timing model, leaf (1024, 67, k)). Such models are run
     on one flat vector per chain; others unchanged, so their random streams
-    and results stay as they were.
+    and results stay as they were. ``force`` flattens every model.
 
     Returns ``(logdensity_fn, positions, unflatten_draws)`` where
     ``unflatten_draws`` maps leaves ``(chains, samples, D)`` back to sites."""
-    if all(jnp.ndim(x) <= 1 for x in jax.tree.leaves(compiled.prototype)):
+    if not force and all(jnp.ndim(x) <= 1 for x in jax.tree.leaves(compiled.prototype)):
         return logdensity_fn, positions, lambda draws: draws
     _, unravel = ravel_pytree(compiled.prototype)
     flat = jax.vmap(lambda p: ravel_pytree(p)[0])(positions)

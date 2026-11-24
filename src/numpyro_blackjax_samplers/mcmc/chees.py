@@ -12,6 +12,10 @@ import jax.numpy as jnp
 import optax
 from blackjax.adaptation.base import get_filter_adapt_info_fn
 
+from numpyro_blackjax_samplers.mcmc._chees_warmup import (
+    settle_chains,
+    within_chain_chees_warmup,
+)
 from numpyro_blackjax_samplers.mcmc._run import (
     check_superchains,
     compile_for_mcmc,
@@ -24,6 +28,13 @@ from numpyro_blackjax_samplers.mcmc._run import restart_outliers as restart_outl
 from numpyro_blackjax_samplers.results import MCMCResult
 
 __all__ = ["ChEES"]
+
+# A chain whose mean acceptance over the last quarter of the first warmup
+# phase is below this has not moved (restart_outliers="frozen").
+FROZEN_ACCEPTANCE = 0.01
+# first_phase="independent": a chain whose own step size is this many times
+# below the median is still in a much stiffer region than the others.
+STIFF_RATIO = 10.0
 
 
 class ChEES:
@@ -39,14 +50,18 @@ class ChEES:
 
     Warmup runs in two phases. The first (``first_phase_fraction`` of
     ``num_warmup``, at most ``first_phase_max_leapfrog_steps`` per
-    transition) only brings the chains into the posterior. The second starts a
-    fresh adaptation from there. A single warmup from dispersed starting
-    points estimates the diagonal metric from chains that are still
-    contracting; on a 204-dimensional hierarchical regression this left the
-    step size at 0.01 (NUTS: 0.25) and the trajectory at 750 leapfrog steps,
-    and a longer warmup did not recover. Restarting gave step size 0.32, 18
-    leapfrog steps and 3.5x fewer gradients per effective sample than NUTS;
-    on small targets it changes nothing.
+    transition) only brings the chains into the posterior. By default
+    (``first_phase="independent"``) each chain tunes its own step size and
+    metric there, and the phase is extended by half its length, up to
+    ``first_phase_max_extensions`` times, while any chain is a log-density
+    outlier or its step size is 10x below the median. The second phase starts
+    a fresh shared adaptation from there, at the healthy chains' median step
+    size and mean metric. A shared step size from a dispersed start is set by
+    the chains in the stiffest regions: on a 458-D pulsar-timing model it fell
+    to 2e-5 (NUTS: 0.23) and the run was 173 posterior sds off; with the
+    per-chain phase it was 0.29 and within 0.1 sd. ``first_phase="ensemble"``
+    runs Blackjax's shared ChEES adaptation in the first phase too (cheaper
+    on easy targets: up to ~1.7x fewer gradients per effective sample).
 
     Parameters
     ----------
@@ -67,10 +82,16 @@ class ChEES:
         acceptance probabilities (the paper's choice). The arithmetic mean
         reported in the result is therefore higher, typically 0.8-0.9.
     mass_matrix
-        ``"diagonal"`` (default): a diagonal inverse mass matrix estimated
-        from all chains over the second half of warmup, plus Blackjax's
-        trajectory-length floor for directions it cannot remove. ``None``:
-        identity, as in the paper.
+        ``"within_chain"`` (default): a diagonal inverse mass matrix, each
+        chain's variance about its own mean averaged over chains, over the
+        second half of the second warmup phase, plus Blackjax's
+        trajectory-length floor for directions it cannot remove. Spread
+        *between* chains does not widen it. ``"diagonal"``: Blackjax's
+        estimator, which pools all chains and so includes that spread: on
+        chains split between modes 8 apart (sd 0.2) it was 25x too wide and
+        cost 2-9x more gradients per effective draw; on a 458-D pulsar-timing
+        model it was up to 12,000x too wide. ``None``: identity, as in the
+        paper.
     jitter_amount
         Fraction of the trajectory length that is jittered.
     max_leapfrog_steps
@@ -82,7 +103,15 @@ class ChEES:
         single Blackjax warmup.
     first_phase_max_leapfrog_steps
         Cap on leapfrog steps per transition in the first phase, which keeps it
-        cheap if its adaptation goes astray.
+        cheap if its adaptation goes astray. With ``first_phase="independent"``
+        each transition uses a uniform random number of steps up to this.
+    first_phase
+        ``"independent"`` (default): per-chain step size and metric in the
+        first phase, extended while chains are unsettled (see above).
+        ``"ensemble"``: Blackjax-style shared adaptation, fixed length.
+    first_phase_max_extensions
+        Most extensions of an independent first phase, each half its length.
+        ``result.parameters["first_phase_extensions"]`` reports how many ran.
     init
         Where the chains start. ``"uniform"`` (default): uniform in ``(-2, 2)``
         in unconstrained space, NumPyro's default for NUTS; spread out enough
@@ -109,12 +138,19 @@ class ChEES:
     restart_outliers
         At the end of the first warmup phase, move flagged chains (whole
         superchains, with ``superchains``) onto copies of random healthy
-        chains, so the second phase tunes from healthy chains only. Off by
-        default: this cannot bias the draws (sampling starts after it, and the
-        kernel leaves the posterior invariant), but on a posterior with a
-        genuine separated mode of much lower density it would remove the
-        evidence of that mode. Needs ``first_phase_fraction > 0``; does
-        nothing unless more than half the chains are healthy.
+        chains, so the second phase tunes from healthy chains only. This
+        cannot bias the draws: sampling starts after it, and the kernel leaves
+        the posterior invariant. ``"frozen"`` (default): only outliers that
+        also accepted almost no transition (mean acceptance below
+        ``FROZEN_ACCEPTANCE``) over the last quarter of the first phase.
+        Such a chain has not moved, typically from a starting point where every
+        trajectory diverges (2 of 32 chains on a 24-D hierarchical regression),
+        so it is no evidence of a mode. ``True``: every outlier, also chains
+        that move but lag far behind; on a posterior with a genuine separated
+        mode of much lower density this would remove the evidence of that
+        mode. ``False``: none. Needs ``first_phase_fraction > 0`` (except
+        ``False``); does nothing unless more than half the chains are
+        healthy.
     superchains
         Start the chains in this many groups ("superchains"): chains
         ``k*M .. (k+1)*M - 1`` (M = num_chains // superchains) share starting
@@ -138,22 +174,24 @@ class ChEES:
         initial_step_size: float = 0.1,
         learning_rate: float = 0.025,
         target_acceptance_rate: float = 0.651,
-        mass_matrix: str | None = "diagonal",
+        mass_matrix: str | None = "within_chain",
         jitter_amount: float = 1.0,
         max_leapfrog_steps: int = 1000,
         decay_rate: float = 0.5,
         first_phase_fraction: float = 0.5,
         first_phase_max_leapfrog_steps: int = 64,
+        first_phase: str = "independent",
+        first_phase_max_extensions: int = 4,
         init: Any = "uniform",
         outlier_threshold: float = 20.0,
-        restart_outliers: bool = False,
+        restart_outliers: bool | str = "frozen",
         superchains: int | None = None,
         prior_factor_sites: tuple[str, ...] = (),
     ):
         self.superchain_size = check_superchains(num_chains, superchains)
         self.superchains = superchains
-        if mass_matrix not in (None, "diagonal"):
-            raise ValueError("mass_matrix must be 'diagonal' or None.")
+        if mass_matrix not in (None, "diagonal", "within_chain"):
+            raise ValueError("mass_matrix must be 'diagonal', 'within_chain' or None.")
         if num_chains < 2:
             raise ValueError("ChEES adapts across chains; use num_chains >= 2.")
         self.model = model
@@ -172,9 +210,15 @@ class ChEES:
             raise ValueError("first_phase_fraction must be in [0, 1).")
         self.first_phase_fraction = first_phase_fraction
         self.first_phase_max_leapfrog_steps = first_phase_max_leapfrog_steps
+        if first_phase not in ("independent", "ensemble"):
+            raise ValueError("first_phase must be 'independent' or 'ensemble'.")
+        self.first_phase = first_phase
+        self.first_phase_max_extensions = first_phase_max_extensions
         self.init = init
-        if restart_outliers and first_phase_fraction == 0:
-            raise ValueError("restart_outliers needs first_phase_fraction > 0.")
+        if restart_outliers not in (False, True, "frozen"):
+            raise ValueError("restart_outliers must be False, True or 'frozen'.")
+        if restart_outliers is True and first_phase_fraction == 0:
+            raise ValueError("restart_outliers=True needs first_phase_fraction > 0.")
         self.outlier_threshold = outlier_threshold
         self.restart_outliers = restart_outliers
         self.prior_factor_sites = tuple(prior_factor_sites)
@@ -189,11 +233,23 @@ class ChEES:
             compiled, self.init, init_key, self.num_chains, self.superchains,
             logdensity_fn,
         )
+        within = self.mass_matrix == "within_chain"
+        independent = self.first_phase == "independent" and self.first_phase_fraction > 0
         logdensity_fn, positions, unflatten_draws = flatten_if_needed(
-            compiled, logdensity_fn, positions
+            compiled, logdensity_fn, positions, force=within or independent
         )
 
-        def warmup(max_leapfrog_steps):
+        def warmup(max_leapfrog_steps, initial_imm=None):
+            if within:
+                return within_chain_chees_warmup(
+                    logdensity_fn,
+                    self.num_chains,
+                    jitter_amount=self.jitter_amount,
+                    target_acceptance_rate=self.target_acceptance_rate,
+                    decay_rate=self.decay_rate,
+                    max_leapfrog_steps=max_leapfrog_steps,
+                    initial_inverse_mass_matrix=initial_imm,
+                )
             return blackjax.chees_adaptation(
                 logdensity_fn,
                 self.num_chains,
@@ -211,11 +267,11 @@ class ChEES:
         first_steps = int(self.first_phase_fraction * self.num_warmup)
         second_steps = self.num_warmup - first_steps
 
-        def adapt(key, positions, num_steps, max_leapfrog_steps):
-            return warmup(max_leapfrog_steps).run(
+        def adapt(key, positions, num_steps, max_leapfrog_steps, step_size, initial_imm=None):
+            return warmup(max_leapfrog_steps, initial_imm).run(
                 key,
                 positions,
-                self.initial_step_size,
+                step_size,
                 optax.adam(self.learning_rate),
                 num_steps,
                 max_sampling_steps=self.num_samples * self.thinning,
@@ -226,12 +282,37 @@ class ChEES:
             first_key, second_key = jax.random.split(warmup_key)
             traces = []
             outliers_first = restarted = jnp.zeros((), jnp.int32)
+            step_size, initial_imm = self.initial_step_size, None
+            extensions = jnp.zeros((), jnp.int32)
+            extension_gradients = jnp.zeros(())
             if first_steps > 0:
                 cap = min(self.first_phase_max_leapfrog_steps, self.max_leapfrog_steps)
-                (states, _), info = adapt(first_key, positions, first_steps, cap)
+                if independent:
+                    states, chain_steps, chain_imms, info, extensions, ext_grads = settle_chains(
+                        logdensity_fn, positions, first_key, first_steps,
+                        self.first_phase_max_extensions, cap, self.initial_step_size,
+                        self.outlier_threshold, STIFF_RATIO,
+                    )
+                    extension_gradients = jnp.mean(ext_grads)
+                else:
+                    (states, _), info = adapt(
+                        first_key, positions, first_steps, cap, self.initial_step_size
+                    )
                 positions = states.position
                 flagged = outlier_chains(states.logdensity, self.outlier_threshold)
                 outliers_first = flagged.sum()
+                if independent:
+                    # the second phase starts from the healthy chains' tuning
+                    healthy = ~flagged
+                    step_size = jnp.exp(jnp.nanmedian(
+                        jnp.where(healthy, jnp.log(chain_steps), jnp.nan)
+                    ))
+                    initial_imm = jnp.sum(
+                        jnp.where(healthy[:, None], chain_imms, 0.0), axis=0
+                    ) / jnp.maximum(healthy.sum(), 1)
+                if self.restart_outliers == "frozen":
+                    last = info.info.acceptance_rate[-max(first_steps // 4, 1):]
+                    flagged = flagged & (jnp.mean(last, axis=0) < FROZEN_ACCEPTANCE)
                 if self.restart_outliers:
                     # its own key: with nothing flagged the run is bit-identical
                     positions, restarted_mask = restart_outlier_chains(
@@ -241,7 +322,8 @@ class ChEES:
                     restarted = restarted_mask.sum()
                 traces.append(info)
             (states, parameters), info = adapt(
-                second_key, positions, second_steps, self.max_leapfrog_steps
+                second_key, positions, second_steps, self.max_leapfrog_steps, step_size,
+                initial_imm,
             )
             traces.append(info)
             outliers_final = outlier_chains(states.logdensity, self.outlier_threshold).sum()
@@ -258,11 +340,13 @@ class ChEES:
                 "outliers_after_first_phase": outliers_first,
                 "restarted_chains": restarted,
                 "outliers_at_sampling_start": outliers_final,
+                "first_phase_extensions": extensions,
             }
             warmup_info = (
                 jnp.concatenate([jnp.mean(t.info.acceptance_rate, axis=1) for t in traces]),
                 jnp.concatenate([t.adaptation_state.step_size for t in traces]),
-                sum(jnp.sum(jnp.mean(t.info.num_integration_steps, axis=1)) for t in traces),
+                sum(jnp.sum(jnp.mean(t.info.num_integration_steps, axis=1)) for t in traces)
+                + extension_gradients,
             )
             return tuned, warmup_info, draws
 
@@ -272,8 +356,8 @@ class ChEES:
         positions, accept, divergent, steps = draws
         positions = unflatten_draws(positions)
         stuck = int(tuned["outliers_at_sampling_start"])
-        lagged = int(tuned["outliers_after_first_phase"])
-        if lagged and not stuck and not self.restart_outliers:
+        lagged = int(tuned["outliers_after_first_phase"]) - int(tuned["restarted_chains"])
+        if lagged > 0 and not stuck and self.restart_outliers is not True:
             warnings.warn(
                 f"ChEES: {lagged} of {self.num_chains} chains were far behind the others "
                 "after the first warmup phase. They caught up, so the draws are not "
@@ -284,7 +368,7 @@ class ChEES:
             )
         if stuck:
             hint = (
-                "" if self.restart_outliers else
+                "" if self.restart_outliers is True else
                 " restart_outliers=True moves such chains onto healthy ones after the "
                 "first warmup phase, unless the posterior has a genuine separated mode."
             )

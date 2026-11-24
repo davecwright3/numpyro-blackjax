@@ -83,8 +83,13 @@ result.get_samples()          # constrained; works with Predictive
 - **``ChEES``** (recommended): HMC whose step size and jittered trajectory
   length are tuned across all chains. Every chain does the same work per
   transition, so many chains vectorise well (NUTS does not). Warmup runs in
-  two phases; the second restarts the adaptation from chains already in the
-  posterior (see the class docstring). Per gradient it needs 1.4–5x fewer
+  two phases. In the first, every chain tunes its own step size and diagonal
+  metric (Stan-style windows, vectorised HMC), and the phase extends itself
+  while any chain is still far out or needs a much smaller step than the
+  others. The second tunes the shared step size, trajectory length and
+  metric from chains already in the posterior; the metric is each chain's
+  variance averaged over chains, so spread *between* chains does not widen
+  it (see the class docstring). Per gradient it needs 1.4–5x fewer
   evaluations per effective sample than NumPyro NUTS; its real advantage is
   that thousands of chains run as one batched computation.
 - **Choosing hardware and sizes** (``benchmarks/results/``, molab RTX PRO
@@ -112,16 +117,29 @@ result.get_samples()          # constrained; works with Predictive
   thousands of chains is right only for cheap models. On that model ChEES
   (64 chains, with ``restart_outliers=True``) converged but reached half
   the ESS/s of one NUTS chain.
+- Why the warmup is built this way. Blackjax's ChEES warmup shares one step
+  size across chains from the start and pools all chains into the metric.
+  From a dispersed start this failed on hierarchical and pulsar-timing
+  models: chains still in stiff regions (e.g. a decentered red-noise
+  amplitude far from its posterior) set the step size for all, and the
+  pooled metric, holding the spread between chains, came out 24x to 12,000x
+  too wide. On a 458-D pulsar-timing model the step size fell to 2e-5–2e-3
+  (NUTS: 0.23) and runs were 6–173 posterior sds off. With the per-chain
+  first phase and the within-chain metric: step 0.29–0.31, nested R-hat
+  1.003–1.008, means within 0.1 sd of NUTS (seeds 0–2, 300 and 600 warmup
+  steps). On easy targets the per-chain phase costs up to ~1.7x more
+  gradients per effective sample (more warmup). ``first_phase="ensemble"``
+  and ``mass_matrix="diagonal"`` restore Blackjax's behaviour.
 - Stuck chains: ChEES flags chains whose log density at the end of a warmup
-  phase is far below the rest (default 20 robust sds) and warns. In a 24-D
-  hierarchical regression 4 of 32 chains stuck at log density -7e4 (median
-  -529) shrank the shared step size and ruined the run; a chain that merely
-  lagged on a 204-D model made the run 4x more expensive. ``restart_outliers=
-  True`` moves flagged chains onto healthy ones after the first warmup phase:
-  it fixed both cases, and is a bit-for-bit no-op when nothing is flagged
-  (114 tests, all benchmark targets and seeds). It is opt-in because a
-  genuine broad mode of much lower density (e.g. 3x wider in 200 dimensions)
-  would also be flagged and removed; sampling itself is never biased by it.
+  phase is far below the rest (default 20 robust sds) and warns. By default
+  (``restart_outliers="frozen"``) flagged chains that also accepted almost
+  no transition in the last quarter of the first phase are moved onto
+  healthy ones: they never moved, so they are no evidence of a mode.
+  ``restart_outliers=True`` moves every flagged chain, also slow ones,
+  which would remove a genuine broad mode of much lower density (e.g. 3x
+  wider in 200 dimensions); ``False`` moves none. Restarting happens before
+  sampling, so it never biases the draws, and it is a bit-for-bit no-op when
+  nothing is flagged.
 - PersistentSMC vs ChEES (``benchmarks/smc_vs_chees.py``): ChEES is 1–20x
   more efficient per gradient and faster on both devices; use SMC for the
   evidence, Bayes factors, or posteriors where chains could get trapped.

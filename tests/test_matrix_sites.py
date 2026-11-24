@@ -1,6 +1,8 @@
 """Sites with two or more dimensions per chain (Blackjax's ensemble
 adaptations assume vectors; see mcmc._run.flatten_if_needed)."""
 
+from typing import Any
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -18,9 +20,11 @@ def matrix_model():
     numpyro.sample("s", dist.HalfNormal(1.0))
 
 
-@pytest.mark.parametrize("sampler", [ChEES, MEADS])
+@pytest.mark.parametrize("sampler", [ChEES, MEADS, "chees_within"])
 def test_matrix_site(sampler):
-    kwargs = dict(num_chains=64, num_warmup=500, num_samples=200)
+    kwargs: dict[str, Any] = dict(num_chains=64, num_warmup=500, num_samples=200)
+    if sampler == "chees_within":
+        sampler, kwargs["mass_matrix"] = ChEES, "within_chain"
     if sampler is MEADS:
         kwargs["thinning"] = 4
     result = sampler(matrix_model, **kwargs).run(jax.random.key(0))

@@ -1,6 +1,7 @@
 """ChEES outlier detection and the opt-in restart of stuck chains."""
 
 import warnings
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -57,17 +58,21 @@ def test_restart_helper():
     assert not restarted.any()
 
 
-def test_trapped_chains_warn_and_restart_fixes():
+@pytest.mark.parametrize("restart", ["frozen", True])
+def test_trapped_chains_warn_and_restart_fixes(restart):
     # 4 of 32 chains end the first phase at log density -7e4 to -3.5e5
-    # (median -529): without the restart the shared step size collapses
+    # (median -529), diverging on every transition: without the restart the
+    # shared step size collapses. They have not moved, so the default
+    # restarts them too.
     model = small_hierarchical()
-    kwargs = dict(num_chains=32, num_warmup=500, num_samples=500)
+    kwargs: dict[str, Any] = dict(num_chains=32, num_warmup=500, num_samples=500,
+                                  mass_matrix="diagonal", first_phase="ensemble")
     with pytest.warns(UserWarning, match="started sampling"):
-        bad = ChEES(model, **kwargs).run(jax.random.key(3))
+        bad = ChEES(model, restart_outliers=False, **kwargs).run(jax.random.key(3))
     assert int(bad.parameters["outliers_at_sampling_start"]) == 4
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        good = ChEES(model, restart_outliers=True, **kwargs).run(jax.random.key(3))
+        good = ChEES(model, restart_outliers=restart, **kwargs).run(jax.random.key(3))
     assert int(good.parameters["restarted_chains"]) == 4
     assert int(good.num_divergent) == 0
     sigma = good.get_samples()["sigma"]
@@ -81,10 +86,11 @@ def test_restart_is_a_no_op_when_nothing_is_flagged(superchains):
     runs = [
         ChEES(gaussian, num_chains=64, num_warmup=300, num_samples=50,
               restart_outliers=restart, superchains=superchains).run(jax.random.key(0))
-        for restart in (False, True)
+        for restart in (False, True, "frozen")
     ]
-    assert int(runs[1].parameters["restarted_chains"]) == 0
-    np.testing.assert_array_equal(runs[0].positions["x"], runs[1].positions["x"])
+    for run in runs[1:]:
+        assert int(run.parameters["restarted_chains"]) == 0
+        np.testing.assert_array_equal(runs[0].positions["x"], run.positions["x"])
 
 
 def test_equal_modes_are_not_flagged():
@@ -112,3 +118,6 @@ def test_equal_modes_are_not_flagged():
 def test_restart_needs_first_phase():
     with pytest.raises(ValueError, match="first_phase_fraction"):
         ChEES(gaussian, restart_outliers=True, first_phase_fraction=0.0)
+    ChEES(gaussian, first_phase_fraction=0.0)  # the default "frozen" is fine
+    with pytest.raises(ValueError, match="frozen"):
+        ChEES(gaussian, restart_outliers="all")

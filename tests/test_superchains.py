@@ -38,7 +38,7 @@ def test_converged_and_unconverged():
     np.testing.assert_array_equal(converged.superchain_ids, np.repeat(np.arange(16), 16))
     assert converged.superchain_size == 16
     assert nested_rhat(converged) < 1.05
-    assert nested_rhat(run(20)) > 1.5
+    assert nested_rhat(run(10)) > 1.5
     # ArviZ needs at least 4 draws per chain (NaN below that, any method)
     assert nested_rhat(run(500, samples=4)) < 1.05
     assert np.isnan(nested_rhat(run(500, samples=3), method="identity"))

@@ -1,0 +1,367 @@
+"""ChEES warmup with a within-chain diagonal mass matrix.
+
+Blackjax's ``chees_adaptation(mass_matrix_estimation="diagonal")`` pools the
+positions of all chains into one variance estimate. While the chains are still
+spread out, that estimate holds the spread *between* chains as well as the
+posterior width, and comes out far too wide (seen: 24x to 12,000x on a
+458-dimensional hierarchical model). Dual averaging then drives the step size
+towards zero, and the slow-direction length floor, fed by the same inflated
+covariance, lengthens the trajectory. This loop is Blackjax's warmup with the
+metric estimated *within* each chain (each chain's variance about its own
+mean, averaged over chains), which does not see the spread between chains.
+Step size, trajectory length and the length floor are tuned exactly as in
+Blackjax; only the variance estimator differs.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from functools import partial
+from typing import NamedTuple
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from blackjax.adaptation import chees_adaptation as bj
+from blackjax.adaptation.metric_buffers import MomentBlock
+from blackjax.mcmc import dynamic_hmc, hmc
+from blackjax.optimizers.dual_averaging import dual_averaging
+
+__all__ = ["independent_warmup", "settle_chains", "within_chain_chees_warmup"]
+
+# Smallest number of draws per chain before a chain's variance is used.
+MIN_DRAWS_PER_CHAIN = 10
+
+
+class _Info(NamedTuple):
+    acceptance_rate: jax.Array
+    num_integration_steps: jax.Array
+
+
+class _AdaptState(NamedTuple):
+    step_size: jax.Array
+
+
+class WarmupTrace(NamedTuple):
+    """Per-step trace, laid out like Blackjax's filtered adaptation info."""
+
+    info: _Info
+    adaptation_state: _AdaptState
+
+
+class _Moments(NamedTuple):
+    count: jax.Array  # draws per chain in the window, scalar
+    mean: jax.Array  # (num_chains, num_dim)
+    m2: jax.Array  # (num_chains, num_dim): sums of squared deviations
+    m2_full: jax.Array | None  # (num_dim, num_dim): sum over chains, for the floor
+
+
+def _inverse_mass_matrix(moments, threshold, fallback):
+    """Average over chains of each chain's variance, once enough draws are in."""
+    n = moments.count
+    engaged = n >= threshold
+    variance = jnp.mean(moments.m2, axis=0) / jnp.maximum(n - 1.0, 1.0)
+    imm = jnp.where(engaged, jnp.maximum(variance, bj.EPS_FLOAT), fallback)
+    return imm, engaged
+
+
+def _covariance_block(moments, num_chains):
+    """The averaged within-chain covariance, as a MomentBlock with m2 / (count - 1) equal to it."""
+    dof = num_chains * jnp.maximum(moments.count - 1.0, 1.0)
+    return MomentBlock(count=dof + 1.0, mean=jnp.zeros(moments.m2.shape[1]), m2=moments.m2_full)
+
+
+def _slow_window_ends(num_steps: int) -> list[int]:
+    """Stan's schedule: 15% fast, slow windows doubling from 25 steps, 10% fast."""
+    start, end = int(0.15 * num_steps), num_steps - int(0.1 * num_steps)
+    ends, width, s = [], 25, start
+    while s + width < end:
+        nxt = s + width if s + 3 * width <= end else end
+        ends.append(nxt)
+        s, width = nxt, 2 * width
+    return ends
+
+
+def independent_warmup(
+    logdensity_fn: Callable,
+    positions: jax.Array,
+    rng_key: jax.Array,
+    num_steps: int,
+    max_leapfrog_steps: int,
+    initial_step_size: float | jax.Array,
+    target_acceptance_rate: float = 0.8,
+    initial_inverse_mass_matrix: jax.Array | None = None,
+):
+    """Each chain runs its own Stan-style warmup: HMC with a uniformly
+    jittered number of leapfrog steps up to ``max_leapfrog_steps``, its own
+    step size (dual averaging) and its own diagonal metric (estimated over
+    doubling windows, regularised as in Stan). Vectorised over chains with no
+    wasted work: every chain does at most ``max_leapfrog_steps`` per transition.
+
+    A shared step size cannot serve chains that are still far apart in a
+    posterior whose scale changes from the tails to the bulk: the chains
+    that need the smallest step set it for all, the rest crawl, and an
+    ensemble metric estimated meanwhile is too wide (seen on a 458-D pulsar
+    timing model: 64x too wide at the median, 480,000x in one red-noise
+    amplitude). Here each chain adapts to where it is.
+
+    Returns ``(states, step_sizes, inverse_mass_matrices, trace)`` with
+    per-chain step sizes ``(C,)`` and metrics ``(C, D)``; ``initial_step_size`` and
+    ``initial_inverse_mass_matrix`` may be per chain, to continue a previous
+    call. ``trace`` as for
+    :func:`within_chain_chees_warmup` (step size: median over chains).
+    """
+    num_chains, num_dim = positions.shape
+    da_init, da_update, da_final = dual_averaging()
+    kernel = hmc.build_kernel()
+    ends = _slow_window_ends(num_steps)
+    steps = np.arange(num_steps)
+    in_slow = (steps >= int(0.15 * num_steps)) & (steps < (ends[-1] if ends else 0))
+    is_end = np.isin(steps + 1, ends)
+
+    def one_step(carry, xs):
+        states, da, imm, count, mean, m2 = carry
+        key, slow, end = xs
+        step_size = jnp.exp(da.log_x)
+        keys = jax.random.split(key, num_chains + 1)
+        num_leapfrog = jnp.ceil(
+            jax.random.uniform(keys[-1], (num_chains,)) * max_leapfrog_steps
+        ).astype(int)
+        states, info = jax.vmap(
+            lambda k, s, e, m, n: kernel(k, s, logdensity_fn, e, m, n)
+        )(keys[:-1], states, step_size, imm, num_leapfrog)
+        acceptance = jnp.where(jnp.isfinite(info.acceptance_rate), info.acceptance_rate, 0.0)
+        da = jax.vmap(da_update)(da, target_acceptance_rate - acceptance)
+        # per-chain Welford over the current slow window
+        x = states.position
+        count = count + slow
+        delta = x - mean
+        mean = jnp.where(slow, mean + delta / jnp.maximum(count, 1.0), mean)
+        m2 = jnp.where(slow, m2 + delta * (x - mean), m2)
+        # end of a slow window: Stan's regularised metric; restart the
+        # window and dual averaging (around 10x the current step, as Stan)
+        n = count
+        new_imm = (n / (n + 5.0)) * m2 / jnp.maximum(n - 1.0, 1.0) + 1e-3 * (5.0 / (n + 5.0))
+        imm = jnp.where(end, new_imm, imm)
+        da = jax.tree.map(
+            lambda fresh, old: jnp.where(end, fresh, old),
+            jax.vmap(da_init)(jnp.exp(da.log_x)),
+            da,
+        )
+        zero = jnp.zeros_like(mean)
+        count, mean, m2 = (
+            jnp.where(end, 0.0, count), jnp.where(end, zero, mean), jnp.where(end, zero, m2)
+        )
+        trace = WarmupTrace(
+            _Info(acceptance, info.num_integration_steps), _AdaptState(jnp.median(step_size))
+        )
+        return (states, da, imm, count, mean, m2), trace
+
+    states = jax.vmap(lambda p: hmc.init(p, logdensity_fn))(positions)
+    zeros = jnp.zeros((num_chains, num_dim))
+    carry = (
+        states,
+        jax.vmap(da_init)(jnp.broadcast_to(jnp.asarray(initial_step_size, float), (num_chains,))),
+        jnp.ones((num_chains, num_dim)) if initial_inverse_mass_matrix is None
+        else jnp.broadcast_to(initial_inverse_mass_matrix, (num_chains, num_dim)),
+        jnp.zeros(()),
+        zeros,
+        zeros,
+    )
+    (states, da, imm, *_), trace = jax.lax.scan(
+        one_step,
+        carry,
+        (jax.random.split(rng_key, num_steps), jnp.asarray(in_slow), jnp.asarray(is_end)),
+    )
+    return states, jax.vmap(da_final)(da), imm, trace
+
+
+def unsettled_chains(logdensity, step_sizes, outlier_threshold, stiff_ratio):
+    """Chains not yet in the bulk: log-density outliers, or chains whose own
+    step size is more than ``stiff_ratio`` times below the median (still in a
+    region much stiffer than where most chains are)."""
+    from numpyro_blackjax_samplers.mcmc._run import outlier_chains
+
+    stiff = step_sizes < jnp.median(step_sizes) / stiff_ratio
+    return outlier_chains(logdensity, outlier_threshold) | stiff
+
+
+def settle_chains(
+    logdensity_fn: Callable,
+    positions: jax.Array,
+    rng_key: jax.Array,
+    num_steps: int,
+    max_extensions: int,
+    max_leapfrog_steps: int,
+    initial_step_size: float,
+    outlier_threshold: float,
+    stiff_ratio: float,
+):
+    """:func:`independent_warmup` for ``num_steps``, then again for
+    ``num_steps // 2`` at a time, continuing each chain's step size and metric,
+    while any chain is unsettled (:func:`unsettled_chains`), at most
+    ``max_extensions`` times. The first part's trace is returned; the
+    extensions add only to the gradient count.
+
+    Returns ``(states, step_sizes, inverse_mass_matrices, trace,
+    extensions, extension_gradients)``, the last per chain."""
+    states, steps, imms, trace = independent_warmup(
+        logdensity_fn, positions, rng_key, num_steps, max_leapfrog_steps, initial_step_size
+    )
+    block = max(num_steps // 2, 1)
+
+    def cond(carry):
+        i, states, steps, _, _ = carry
+        unsettled = unsettled_chains(states.logdensity, steps, outlier_threshold, stiff_ratio)
+        return (i < max_extensions) & unsettled.any()
+
+    def body(carry):
+        i, states, steps, imms, grads = carry
+        states, steps, imms, tr = independent_warmup(
+            logdensity_fn, states.position, jax.random.fold_in(rng_key, i + 1), block,
+            max_leapfrog_steps, steps, initial_inverse_mass_matrix=imms,
+        )
+        return i + 1, states, steps, imms, grads + jnp.sum(tr.info.num_integration_steps, 0)
+
+    i, states, steps, imms, grads = jax.lax.while_loop(
+        cond, body, (0, states, steps, imms, jnp.zeros(positions.shape[0]))
+    )
+    return states, steps, imms, trace, i, grads
+
+
+def within_chain_chees_warmup(
+    logdensity_fn: Callable,
+    num_chains: int,
+    *,
+    jitter_amount: float = 1.0,
+    target_acceptance_rate: float = bj.OPTIMAL_TARGET_ACCEPTANCE_RATE,
+    decay_rate: float = 0.5,
+    max_leapfrog_steps: int = 1000,
+    mass_matrix_window_fraction: float = 0.5,
+    length_floor: bool = True,
+    initial_inverse_mass_matrix: jax.Array | None = None,
+):
+    """Drop-in for ``blackjax.chees_adaptation(..., mass_matrix_estimation="diagonal")``.
+
+    Returns an object with ``run(rng_key, positions, step_size, optim, num_steps,
+    *, max_sampling_steps)`` giving ``((states, parameters), trace)``; ``trace``
+    has ``trace.info.acceptance_rate``, ``trace.info.num_integration_steps`` and
+    ``trace.adaptation_state.step_size``, per step. Positions are flat
+    ``(num_chains, num_dim)`` arrays.
+    """
+
+    def run(rng_key, positions, step_size, optim, num_steps, *, max_sampling_steps=1000):
+        num_dim = positions.shape[1]
+        fallback = (
+            jnp.ones(num_dim) if initial_inverse_mass_matrix is None
+            else jnp.asarray(initial_inverse_mass_matrix)
+        )
+        next_random_arg_fn = lambda i: i + 1
+        max_bits = np.ceil(np.log2(num_steps + max_sampling_steps))
+
+        def jitter_gn(i):
+            return dynamic_hmc.halton_sequence(i, max_bits) * jitter_amount + (1.0 - jitter_amount)
+
+        def integration_steps_fn(random_generator_arg, num_leapfrog_steps):
+            return jnp.asarray(jnp.ceil(jitter_gn(random_generator_arg) * num_leapfrog_steps), dtype=int)
+
+        step_fn = dynamic_hmc.build_kernel(
+            next_random_arg_fn=next_random_arg_fn, integration_steps_fn=integration_steps_fn
+        )
+        init, update = bj.base(
+            jitter_gn, next_random_arg_fn, optim, target_acceptance_rate, decay_rate,
+            max_leapfrog_steps,
+        )
+        window_start = int(mass_matrix_window_fraction * num_steps)
+        # Blackjax's pooled threshold, counted over chains, and at least
+        # MIN_DRAWS_PER_CHAIN draws per chain.
+        threshold = max(
+            MIN_DRAWS_PER_CHAIN,
+            int(np.ceil(bj._mass_matrix_engagement_threshold(num_dim) / num_chains)) + 1,
+        )
+        in_window = jnp.arange(num_steps) >= window_start
+        recompute = (jnp.arange(num_steps) % bj._LENGTH_FLOOR_RECOMPUTE_INTERVAL) == 0
+
+        def accumulate(moments, x):
+            n = moments.count + 1.0
+            delta = x - moments.mean
+            mean = moments.mean + delta / n
+            delta2 = x - mean
+            m2_full = moments.m2_full
+            if length_floor:
+                m2_full = m2_full + delta.T @ delta2
+            return _Moments(n, mean, moments.m2 + delta * delta2, m2_full)
+
+        def one_step(carry, xs):
+            key, window, do_recompute = xs
+            states, adaptation_state, moments, eig_state = carry
+            imm, engaged = _inverse_mass_matrix(moments, threshold, fallback)
+            length = adaptation_state.trajectory_length
+            if length_floor:
+                length, _ = bj._apply_length_floor(
+                    length, eig_state.lambda_max, engaged, True, max_leapfrog_steps,
+                    adaptation_state.step_size,
+                )
+            step = partial(
+                step_fn,
+                logdensity_fn=logdensity_fn,
+                step_size=adaptation_state.step_size,
+                inverse_mass_matrix=imm,
+                integration_steps_params=(length / adaptation_state.step_size,),
+            )
+            new_states, info = jax.vmap(step)(jax.random.split(key, num_chains), states)
+            new_adaptation_state = update(
+                adaptation_state, info.proposal.position, info.proposal.momentum,
+                states.position, info.acceptance_rate, info.is_divergent, imm,
+            )
+            new_moments = jax.lax.cond(
+                window, lambda m: accumulate(m, new_states.position), lambda m: m, moments
+            )
+            if length_floor:
+                eig_state = jax.lax.cond(
+                    window & do_recompute & (new_moments.count >= threshold),
+                    lambda es: bj._recompute_eig_state(
+                        _covariance_block(new_moments, num_chains), imm, es
+                    ),
+                    lambda es: es,
+                    eig_state,
+                )
+            trace = WarmupTrace(
+                _Info(info.acceptance_rate, info.num_integration_steps),
+                _AdaptState(new_adaptation_state.step_size),
+            )
+            return (new_states, new_adaptation_state, new_moments, eig_state), trace
+
+        states = jax.vmap(lambda p: dynamic_hmc.init(p, logdensity_fn, 0))(positions)
+        moments = _Moments(
+            jnp.zeros(()), jnp.zeros((num_chains, num_dim)), jnp.zeros((num_chains, num_dim)),
+            jnp.zeros((num_dim, num_dim)) if length_floor else None,
+        )
+        eig_state = bj._eig_state_init(num_dim) if length_floor else None
+        (states, adaptation_state, moments, eig_state), trace = jax.lax.scan(
+            one_step,
+            (states, init(0, step_size), moments, eig_state),
+            (jax.random.split(rng_key, num_steps), in_window, recompute),
+        )
+
+        imm, engaged = _inverse_mass_matrix(moments, threshold, fallback)
+        step_size_ma = jnp.exp(adaptation_state.log_step_size_moving_average)
+        length_ma = jnp.exp(adaptation_state.log_trajectory_length_moving_average)
+        if length_floor:
+            final_eig = bj._recompute_eig_state(
+                _covariance_block(moments, num_chains), imm, eig_state,
+                num_iterations=bj._LENGTH_FLOOR_FINAL_POWER_ITERATIONS,
+            )
+            length_ma, _ = bj._apply_length_floor(
+                length_ma, final_eig.lambda_max, engaged, True, max_leapfrog_steps, step_size_ma
+            )
+        parameters = {
+            "step_size": step_size_ma,
+            "inverse_mass_matrix": imm,
+            "next_random_arg_fn": next_random_arg_fn,
+            "integration_steps_fn": integration_steps_fn,
+            "integration_steps_params": (length_ma / step_size_ma,),
+        }
+        return (states, parameters), trace
+
+    return type("WithinChainCheesWarmup", (), {"run": staticmethod(run)})()
