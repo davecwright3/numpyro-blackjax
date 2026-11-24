@@ -170,8 +170,9 @@ result.get_samples()          # constrained; works with Predictive
   ill-conditioned target.
 - Chains start uniform in (-2, 2) in unconstrained space (NumPyro's default);
   ``init=`` also takes ``"prior"``, ``"advi"`` (draws from a mean-field
-  Gaussian fitted by ADVI: near the bulk, but less dispersed than the
-  posterior, so r_hat is a weaker check), ``"pathfinder"`` (near the mode:
+  Gaussian fitted by NumPyro's SVI: near the bulk, but less dispersed than
+  the posterior, so r_hat is a weaker check), any NumPyro autoguide (for
+  example ``init=AutoLowRankMultivariateNormal``), ``"pathfinder"`` (near the mode:
   bad for hierarchical models whose mode is far from the bulk), a previous
   result, or a dict.
 - Many short chains: ordinary r_hat needs each chain to mix on its own, so

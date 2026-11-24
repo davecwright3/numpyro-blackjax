@@ -125,7 +125,7 @@ class MEADS:
         init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
         positions = starting_positions(
             compiled, self.init, init_key, self.num_chains, self.superchains,
-            logdensity_fn,
+            logdensity_fn, (self.model, model_args, model_kwargs),
         )
         logdensity_fn, positions, unflatten_draws = flatten_if_needed(
             compiled, logdensity_fn, positions

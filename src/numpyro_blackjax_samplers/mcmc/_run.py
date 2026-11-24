@@ -185,75 +185,70 @@ def pathfinder_positions(
     return jax.vmap(unravel)(run(path_key, draw_key, flat_starts))
 
 
-ADVI_STEPS = 2000
-ADVI_SAMPLES = 8  # Monte Carlo draws per ELBO gradient
-ADVI_LEARNING_RATE = 0.01
-ADVI_INITIAL_SCALE = 0.1
+SVI_STEPS = 5000
+SVI_PARTICLES = 8  # Monte Carlo draws per ELBO gradient
+SVI_LEARNING_RATE = 0.01
 
 
-def advi_positions(
+def svi_positions(
+    model_call: tuple[Callable, tuple, dict],
+    guide: Any,
     compiled: CompiledModel,
-    logdensity_fn: Callable | None,
+    logdensity_fn: Callable,
     rng_key: jax.Array,
     num_points: int,
 ) -> Any:
-    """``num_points`` draws from a mean-field Gaussian fitted to the posterior
-    in unconstrained space by maximising the ELBO (ADVI, Kucukelbir et al.
-    2017): Adam, ``ADVI_STEPS`` steps of ``ADVI_SAMPLES`` reparameterised
-    draws, from a uniform(-2, 2) mean and sd ``ADVI_INITIAL_SCALE``.
+    """``num_points`` unconstrained draws from a NumPyro autoguide fitted to
+    the model by SVI (Adam on the ELBO, ``SVI_STEPS`` steps of
+    ``SVI_PARTICLES`` draws, skipping steps with a non-finite loss).
 
-    Unlike the mode (MAP, Pathfinder), the ELBO's entropy term keeps the fit
-    out of narrow high-density regions such as a hierarchical funnel's neck.
-    The fit is typically too narrow, so the draws are less dispersed than the
-    posterior: r_hat is then a weaker check. A draw whose log density is not
-    finite is replaced by the fitted mean."""
+    ``guide`` is an autoguide class, called as ``guide(model)``, or a
+    ready instance; ``"advi"`` means ``AutoDiagonalNormal`` (mean-field ADVI,
+    Kucukelbir et al. 2017). Unlike the mode (MAP, Pathfinder), the ELBO's
+    entropy term keeps the fit out of narrow high-density regions such as a
+    hierarchical funnel's neck. Fits are usually narrower than the posterior,
+    so the draws are less dispersed than posterior draws: r_hat is then a
+    weaker check. A draw whose log density is not finite is replaced by the
+    guide's median."""
     import optax
+    from numpyro.infer import SVI, Trace_ELBO
+    from numpyro.infer.autoguide import AutoDiagonalNormal
+    from numpyro.infer.util import unconstrain_fn
 
-    if logdensity_fn is None:
-        raise ValueError("init='advi' needs the log density.")
-    start_key, fit_key, draw_key = jax.random.split(rng_key, 3)
-    _, unravel = ravel_pytree(compiled.prototype)
-    start = jax.vmap(lambda p: ravel_pytree(p)[0])(
-        starting_positions(compiled, "uniform", start_key, 1)
-    )[0]
+    model, model_args, model_kwargs = model_call
+    if isinstance(guide, str):
+        guide = AutoDiagonalNormal
+    if isinstance(guide, type):
+        guide = guide(model)
+    fit_key, draw_key = jax.random.split(rng_key)
+    svi = SVI(model, guide, optax.adam(SVI_LEARNING_RATE), Trace_ELBO(SVI_PARTICLES))
+    params = svi.run(
+        fit_key, SVI_STEPS, *model_args, progress_bar=False, stable_update=True,
+        **model_kwargs,
+    ).params
+    latent = list(compiled.prototype)
 
-    def flat_logdensity(x):
-        return logdensity_fn(unravel(x))
+    def unconstrain(values):
+        return unconstrain_fn(model, model_args, model_kwargs, {k: values[k] for k in latent})
 
-    def negative_elbo(params, key):
-        mean, log_sd = params
-        eps = jax.random.normal(key, (ADVI_SAMPLES,) + mean.shape)
-        lp = jax.vmap(flat_logdensity)(mean + jnp.exp(log_sd) * eps)
-        return -(jnp.mean(lp) + jnp.sum(log_sd))
+    draws = guide.sample_posterior(draw_key, params, sample_shape=(num_points,))
+    x = jax.vmap(unconstrain)({k: draws[k] for k in latent})
+    center = unconstrain(guide.median(params))
+    ok = jnp.isfinite(jax.vmap(logdensity_fn)(x))
+    ok &= jnp.all(jnp.stack([jnp.all(jnp.isfinite(v.reshape(num_points, -1)), 1)
+                             for v in jax.tree.leaves(x)]), 0)
+    return jax.tree.map(
+        lambda v, c: jnp.where(ok.reshape((-1,) + (1,) * (v.ndim - 1)), v, c), x, center
+    )
 
-    optimizer = optax.adam(ADVI_LEARNING_RATE)
 
-    @jax.jit
-    def run(fit_key, draw_key, start):
-        params = (start, jnp.full_like(start, jnp.log(ADVI_INITIAL_SCALE)))
+def _is_svi_init(init: Any) -> bool:
+    """``"advi"``, or a NumPyro autoguide class or instance."""
+    from numpyro.infer.autoguide import AutoGuide
 
-        def step(carry, key):
-            params, opt_state = carry
-            loss, grads = jax.value_and_grad(negative_elbo)(params, key)
-            finite = jnp.isfinite(loss) & jax.tree.reduce(
-                jnp.logical_and, jax.tree.map(lambda g: jnp.all(jnp.isfinite(g)), grads)
-            )
-            updates, new_state = optimizer.update(grads, opt_state, params)
-            new_params = optax.apply_updates(params, updates)
-            # skip a step whose Monte Carlo estimate hit a non-finite density
-            keep = lambda new, old: jnp.where(finite, new, old)
-            return (jax.tree.map(keep, new_params, params),
-                    jax.tree.map(keep, new_state, opt_state)), loss
-
-        (params, _), _ = jax.lax.scan(
-            step, (params, optimizer.init(params)), jax.random.split(fit_key, ADVI_STEPS)
-        )
-        mean, log_sd = params
-        x = mean + jnp.exp(log_sd) * jax.random.normal(draw_key, (num_points,) + mean.shape)
-        ok = jnp.isfinite(jax.vmap(flat_logdensity)(x)) & jnp.all(jnp.isfinite(x), axis=1)
-        return jnp.where(ok[:, None], x, mean)
-
-    return jax.vmap(unravel)(run(fit_key, draw_key, start))
+    if isinstance(init, str):
+        return init == "advi"
+    return isinstance(init, AutoGuide) or (isinstance(init, type) and issubclass(init, AutoGuide))
 
 
 def starting_positions(
@@ -263,6 +258,7 @@ def starting_positions(
     num_chains: int,
     superchains: int | None = None,
     logdensity_fn: Callable | None = None,
+    model_call: tuple[Callable, tuple, dict] | None = None,
 ) -> Any:
     """Starting positions, leaves ``(num_chains, ...)``; see the samplers' ``init``.
 
@@ -271,16 +267,20 @@ def starting_positions(
     ``init="pathfinder"`` needs ``logdensity_fn``; with superchains each
     superchain's point comes from its own path.
     """
-    if isinstance(init, str) and init in ("pathfinder", "advi") and logdensity_fn is None:
-        raise ValueError(f"init={init!r} needs the log density.")
+    if isinstance(init, str) and init == "pathfinder" and logdensity_fn is None:
+        raise ValueError("init='pathfinder' needs the log density.")
+    if _is_svi_init(init) and (model_call is None or logdensity_fn is None):
+        raise ValueError(f"init={init!r} needs the model and its log density.")
     if superchains is not None:
         size = num_chains // superchains
         if isinstance(init, str) and init == "pathfinder":
             points = pathfinder_positions(
                 compiled, logdensity_fn, rng_key, superchains, superchains
             )
-        elif isinstance(init, str) and init == "advi":
-            points = advi_positions(compiled, logdensity_fn, rng_key, superchains)
+        elif _is_svi_init(init):
+            points = svi_positions(
+                model_call, init, compiled, logdensity_fn, rng_key, superchains
+            )
         else:
             points = starting_positions(compiled, init, rng_key, superchains)
         return jax.tree.map(lambda x: jnp.repeat(x, size, axis=0), points)
@@ -289,8 +289,8 @@ def starting_positions(
             compiled, logdensity_fn, rng_key, num_chains,
             min(num_chains, PATHFINDER_MAX_PATHS),
         )
-    if isinstance(init, str) and init == "advi":
-        return advi_positions(compiled, logdensity_fn, rng_key, num_chains)
+    if _is_svi_init(init):
+        return svi_positions(model_call, init, compiled, logdensity_fn, rng_key, num_chains)
     if isinstance(init, str):
         if init == "uniform":
             leaves, treedef = jax.tree.flatten(compiled.prototype)
@@ -305,7 +305,7 @@ def starting_positions(
         if init == "prior":
             return compiled.sample_prior(rng_key, num_chains)
         raise ValueError(
-            f"init must be 'uniform', 'prior', 'pathfinder', 'advi', a result or a dict; got {init!r}."
+            f"init must be 'uniform', 'prior', 'pathfinder', 'advi', a NumPyro autoguide, a result or a dict; got {init!r}."
         )
     return jax.tree.map(lambda x: x[0], initial_particles(init, rng_key, 1, num_chains))
 

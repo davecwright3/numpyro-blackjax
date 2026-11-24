@@ -127,10 +127,12 @@ class ChEES:
         in the bulk (fixed stuck chains on a 24-D hierarchical model), bad when
         it is not (a 4298-D PTA noise model, whose mode is hundreds of
         posterior sds out in some red-noise parameters: ChEES collapsed).
-        ``"advi"``: draws from a mean-field Gaussian fitted by ADVI (seconds);
-        the ELBO keeps it near the bulk rather than the mode. On that PTA model
-        it cut the warmup needed from 600 to 200 steps; its draws are less
-        dispersed than the posterior, so r_hat is a weaker check. Or
+        ``"advi"``: draws from NumPyro's ``AutoDiagonalNormal`` fitted by SVI
+        (seconds); the ELBO keeps it near the bulk rather than the mode. On
+        that PTA model it cut the warmup needed from 600 to 200 steps; its
+        draws are less dispersed than the posterior, so r_hat is a weaker
+        check. Any NumPyro autoguide class or instance (for example
+        ``AutoLowRankMultivariateNormal``) is fitted the same way. Or
         draws from a previous result
         (SMC or MCMC) or a dict of unconstrained positions with leaves
         ``(n, ...)``.
@@ -238,7 +240,7 @@ class ChEES:
         init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
         positions = starting_positions(
             compiled, self.init, init_key, self.num_chains, self.superchains,
-            logdensity_fn,
+            logdensity_fn, (self.model, model_args, model_kwargs),
         )
         within = self.mass_matrix == "within_chain"
         independent = self.first_phase == "independent" and self.first_phase_fraction > 0

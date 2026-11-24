@@ -143,7 +143,10 @@ class LAPS:
             # a pool with one starting point per chain; LAPS's sample_init gets
             # only a key, so each chain picks a pool member at random
             pool = jax.vmap(lambda p: ravel_pytree(p)[0])(
-                starting_positions(compiled, self.init, init_key, self.num_chains)
+                starting_positions(
+                    compiled, self.init, init_key, self.num_chains, None, logdensity_fn,
+                    (self.model, model_args, model_kwargs),
+                )
             )
 
             def sample_init(key):
