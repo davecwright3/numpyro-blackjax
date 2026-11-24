@@ -13,9 +13,12 @@ import optax
 from blackjax.adaptation.base import get_filter_adapt_info_fn
 
 from numpyro_blackjax_samplers.mcmc._chees_warmup import (
+    WarmupTrace,
     settle_chains,
     within_chain_chees_warmup,
 )
+from numpyro_blackjax_samplers.mcmc._chees_warmup import _AdaptState as WarmupAdaptState
+from numpyro_blackjax_samplers.mcmc._chees_warmup import _Info as WarmupInfo
 from numpyro_blackjax_samplers.mcmc._run import (
     check_superchains,
     compile_for_mcmc,
@@ -123,7 +126,11 @@ class ChEES:
         paths. Its Gaussian sits near the posterior mode: good when the mode is
         in the bulk (fixed stuck chains on a 24-D hierarchical model), bad when
         it is not (a 4298-D PTA noise model, whose mode is hundreds of
-        posterior sds out in some red-noise parameters: ChEES collapsed). Or
+        posterior sds out in some red-noise parameters: ChEES collapsed).
+        ``"advi"``: draws from a mean-field Gaussian fitted by ADVI (seconds);
+        the ELBO keeps it near the bulk rather than the mode. On that PTA model
+        it cut the warmup needed from 600 to 200 steps; its draws are less
+        dispersed than the posterior, so r_hat is a weaker check. Or
         draws from a previous result
         (SMC or MCMC) or a dict of unconstrained positions with leaves
         ``(n, ...)``.
@@ -267,7 +274,9 @@ class ChEES:
         first_steps = int(self.first_phase_fraction * self.num_warmup)
         second_steps = self.num_warmup - first_steps
 
-        def adapt(key, positions, num_steps, max_leapfrog_steps, step_size, initial_imm=None):
+        def adapt(key, positions, num_steps, max_leapfrog_steps, step_size, initial_imm=None,
+                  initial_states=None):
+            extra = {} if initial_states is None else {"initial_states": initial_states}
             return warmup(max_leapfrog_steps, initial_imm).run(
                 key,
                 positions,
@@ -275,6 +284,7 @@ class ChEES:
                 optax.adam(self.learning_rate),
                 num_steps,
                 max_sampling_steps=self.num_samples * self.thinning,
+                **extra,
             )
 
         @jax.jit
@@ -284,46 +294,64 @@ class ChEES:
             outliers_first = restarted = jnp.zeros((), jnp.int32)
             step_size, initial_imm = self.initial_step_size, None
             extensions = jnp.zeros((), jnp.int32)
-            extension_gradients = jnp.zeros(())
+            first_phase_gradients = jnp.zeros(())
+            carried_states = None
             if first_steps > 0:
                 cap = min(self.first_phase_max_leapfrog_steps, self.max_leapfrog_steps)
                 if independent:
-                    states, chain_steps, chain_imms, info, extensions, ext_grads = settle_chains(
+                    settled = settle_chains(
                         logdensity_fn, positions, first_key, first_steps,
                         self.first_phase_max_extensions, cap, self.initial_step_size,
                         self.outlier_threshold, STIFF_RATIO,
                     )
-                    extension_gradients = jnp.mean(ext_grads)
+                    states = settled["states"]
+                    extensions = settled["extensions"]
+                    first_phase_gradients = jnp.mean(settled["gradients"])
+                    acc = settled["acceptance"][:, None]
+                    info = WarmupTrace(
+                        WarmupInfo(acc, jnp.zeros_like(acc)),
+                        WarmupAdaptState(settled["step_size"]),
+                    )
+                    last_acceptance = settled["last_acceptance"]
                 else:
                     (states, _), info = adapt(
                         first_key, positions, first_steps, cap, self.initial_step_size
                     )
-                positions = states.position
+                    last_acceptance = jnp.mean(
+                        info.info.acceptance_rate[-max(first_steps // 4, 1):], axis=0
+                    )
                 flagged = outlier_chains(states.logdensity, self.outlier_threshold)
                 outliers_first = flagged.sum()
                 if independent:
                     # the second phase starts from the healthy chains' tuning
                     healthy = ~flagged
                     step_size = jnp.exp(jnp.nanmedian(
-                        jnp.where(healthy, jnp.log(chain_steps), jnp.nan)
+                        jnp.where(healthy, jnp.log(settled["step_sizes"]), jnp.nan)
                     ))
                     initial_imm = jnp.sum(
-                        jnp.where(healthy[:, None], chain_imms, 0.0), axis=0
+                        jnp.where(healthy[:, None], settled["inverse_mass_matrices"], 0.0),
+                        axis=0,
                     ) / jnp.maximum(healthy.sum(), 1)
                 if self.restart_outliers == "frozen":
-                    last = info.info.acceptance_rate[-max(first_steps // 4, 1):]
-                    flagged = flagged & (jnp.mean(last, axis=0) < FROZEN_ACCEPTANCE)
+                    flagged = flagged & (last_acceptance < FROZEN_ACCEPTANCE)
+                carried = states if (independent and within) else states.position
                 if self.restart_outliers:
-                    # its own key: with nothing flagged the run is bit-identical
-                    positions, restarted_mask = restart_outlier_chains(
-                        jax.random.fold_in(warmup_key, 1), positions, flagged,
+                    # its own key: with nothing flagged the run is bit-identical.
+                    # Whole states move, so their log density and gradient
+                    # need no recomputing.
+                    carried, restarted_mask = restart_outlier_chains(
+                        jax.random.fold_in(warmup_key, 1), carried, flagged,
                         self.superchain_size,
                     )
                     restarted = restarted_mask.sum()
+                if independent and within:
+                    carried_states, positions = carried, carried.position
+                else:
+                    positions = carried
                 traces.append(info)
             (states, parameters), info = adapt(
                 second_key, positions, second_steps, self.max_leapfrog_steps, step_size,
-                initial_imm,
+                initial_imm, carried_states,
             )
             traces.append(info)
             outliers_final = outlier_chains(states.logdensity, self.outlier_threshold).sum()
@@ -346,7 +374,7 @@ class ChEES:
                 jnp.concatenate([jnp.mean(t.info.acceptance_rate, axis=1) for t in traces]),
                 jnp.concatenate([t.adaptation_state.step_size for t in traces]),
                 sum(jnp.sum(jnp.mean(t.info.num_integration_steps, axis=1)) for t in traces)
-                + extension_gradients,
+                + first_phase_gradients,
             )
             return tuned, warmup_info, draws
 
@@ -355,6 +383,9 @@ class ChEES:
         )
         positions, accept, divergent, steps = draws
         positions = unflatten_draws(positions)
+        # an independent first phase reserves room for extensions it did not run
+        ran = jnp.isfinite(warmup_step_size)
+        warmup_accept, warmup_step_size = warmup_accept[ran], warmup_step_size[ran]
         stuck = int(tuned["outliers_at_sampling_start"])
         lagged = int(tuned["outliers_after_first_phase"]) - int(tuned["restarted_chains"])
         if lagged > 0 and not stuck and self.restart_outliers is not True:

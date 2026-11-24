@@ -84,7 +84,7 @@ def _slow_window_ends(num_steps: int) -> list[int]:
 
 def independent_warmup(
     logdensity_fn: Callable,
-    positions: jax.Array,
+    states: hmc.HMCState,
     rng_key: jax.Array,
     num_steps: int,
     max_leapfrog_steps: int,
@@ -105,13 +105,17 @@ def independent_warmup(
     timing model: 64x too wide at the median, 480,000x in one red-noise
     amplitude). Here each chain adapts to where it is.
 
+    ``states`` are batched HMC states (passed in, not rebuilt from
+    positions, so the program holds one fewer copy of the gradient: on heavy
+    likelihoods compilation is a large part of the run time).
+
     Returns ``(states, step_sizes, inverse_mass_matrices, trace)`` with
     per-chain step sizes ``(C,)`` and metrics ``(C, D)``; ``initial_step_size`` and
     ``initial_inverse_mass_matrix`` may be per chain, to continue a previous
     call. ``trace`` as for
     :func:`within_chain_chees_warmup` (step size: median over chains).
     """
-    num_chains, num_dim = positions.shape
+    num_chains, num_dim = states.position.shape
     da_init, da_update, da_final = dual_averaging()
     kernel = hmc.build_kernel()
     ends = _slow_window_ends(num_steps)
@@ -157,7 +161,6 @@ def independent_warmup(
         )
         return (states, da, imm, count, mean, m2), trace
 
-    states = jax.vmap(lambda p: hmc.init(p, logdensity_fn))(positions)
     zeros = jnp.zeros((num_chains, num_dim))
     carry = (
         states,
@@ -197,36 +200,61 @@ def settle_chains(
     outlier_threshold: float,
     stiff_ratio: float,
 ):
-    """:func:`independent_warmup` for ``num_steps``, then again for
-    ``num_steps // 2`` at a time, continuing each chain's step size and metric,
+    """Blocks of :func:`independent_warmup`, ``num_steps // 2`` transitions
+    each, continuing each chain's step size and metric: two blocks, then more
     while any chain is unsettled (:func:`unsettled_chains`), at most
-    ``max_extensions`` times. The first part's trace is returned; the
-    extensions add only to the gradient count.
+    ``max_extensions`` more. One loop body serves all blocks, so the program
+    holds a single copy of this phase's kernel.
 
-    Returns ``(states, step_sizes, inverse_mass_matrices, trace,
-    extensions, extension_gradients)``, the last per chain."""
-    states, steps, imms, trace = independent_warmup(
-        logdensity_fn, positions, rng_key, num_steps, max_leapfrog_steps, initial_step_size
-    )
+    Returns a dict: ``states``, per-chain ``step_sizes`` and
+    ``inverse_mass_matrices``, ``extensions`` run, per-chain ``gradients``,
+    per-chain ``last_acceptance`` (mean over the last half of the last block),
+    and per-transition ``acceptance`` (mean over chains) and ``step_size``
+    (median over chains), NaN after the last block run."""
+    num_chains, num_dim = positions.shape
     block = max(num_steps // 2, 1)
+    max_blocks = 2 + max_extensions
+    tail = max(block // 2, 1)
 
     def cond(carry):
-        i, states, steps, _, _ = carry
+        i, states, steps = carry[:3]
         unsettled = unsettled_chains(states.logdensity, steps, outlier_threshold, stiff_ratio)
-        return (i < max_extensions) & unsettled.any()
+        return (i < 2) | ((i < max_blocks) & unsettled.any())
 
     def body(carry):
-        i, states, steps, imms, grads = carry
+        i, states, steps, imms, grads, _, acc_trace, step_trace = carry
         states, steps, imms, tr = independent_warmup(
-            logdensity_fn, states.position, jax.random.fold_in(rng_key, i + 1), block,
+            logdensity_fn, states, jax.random.fold_in(rng_key, i), block,
             max_leapfrog_steps, steps, initial_inverse_mass_matrix=imms,
         )
-        return i + 1, states, steps, imms, grads + jnp.sum(tr.info.num_integration_steps, 0)
+        acceptance = tr.info.acceptance_rate
+        acc_trace = jax.lax.dynamic_update_slice(acc_trace, jnp.mean(acceptance, 1), (i * block,))
+        step_trace = jax.lax.dynamic_update_slice(
+            step_trace, tr.adaptation_state.step_size, (i * block,)
+        )
+        grads = grads + jnp.sum(tr.info.num_integration_steps, 0)
+        return (i + 1, states, steps, imms, grads, jnp.mean(acceptance[-tail:], 0),
+                acc_trace, step_trace)
 
-    i, states, steps, imms, grads = jax.lax.while_loop(
-        cond, body, (0, states, steps, imms, jnp.zeros(positions.shape[0]))
+    nan_trace = jnp.full((max_blocks * block,), jnp.nan)
+    carry = (
+        0,
+        jax.vmap(lambda p: hmc.init(p, logdensity_fn))(positions),
+        jnp.full((num_chains,), float(initial_step_size)),
+        jnp.ones((num_chains, num_dim)),
+        jnp.zeros(num_chains),
+        jnp.zeros(num_chains),
+        nan_trace,
+        nan_trace,
     )
-    return states, steps, imms, trace, i, grads
+    i, states, steps, imms, grads, last_acc, acc_trace, step_trace = jax.lax.while_loop(
+        cond, body, carry
+    )
+    return {
+        "states": states, "step_sizes": steps, "inverse_mass_matrices": imms,
+        "extensions": i - 2, "gradients": grads, "last_acceptance": last_acc,
+        "acceptance": acc_trace, "step_size": step_trace,
+    }
 
 
 def within_chain_chees_warmup(
@@ -250,7 +278,8 @@ def within_chain_chees_warmup(
     ``(num_chains, num_dim)`` arrays.
     """
 
-    def run(rng_key, positions, step_size, optim, num_steps, *, max_sampling_steps=1000):
+    def run(rng_key, positions, step_size, optim, num_steps, *, max_sampling_steps=1000,
+            initial_states=None):
         num_dim = positions.shape[1]
         fallback = (
             jnp.ones(num_dim) if initial_inverse_mass_matrix is None
@@ -332,7 +361,13 @@ def within_chain_chees_warmup(
             )
             return (new_states, new_adaptation_state, new_moments, eig_state), trace
 
-        states = jax.vmap(lambda p: dynamic_hmc.init(p, logdensity_fn, 0))(positions)
+        if initial_states is None:
+            states = jax.vmap(lambda p: dynamic_hmc.init(p, logdensity_fn, 0))(positions)
+        else:  # reuse the log density and gradient: no extra copy of the gradient
+            states = dynamic_hmc.DynamicHMCState(
+                initial_states.position, initial_states.logdensity,
+                initial_states.logdensity_grad, jnp.zeros(positions.shape[0], int),
+            )
         moments = _Moments(
             jnp.zeros(()), jnp.zeros((num_chains, num_dim)), jnp.zeros((num_chains, num_dim)),
             jnp.zeros((num_dim, num_dim)) if length_floor else None,

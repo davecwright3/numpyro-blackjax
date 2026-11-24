@@ -117,7 +117,16 @@ result.get_samples()          # constrained; works with Predictive
   thousands of chains is right only for cheap models. On that model ChEES
   (64 chains, cold start, 600 warmup steps) converges (nested R-hat
   <= 1.008) at 1-3x the ESS/s of one NUTS chain; the warmup is most of the
-  cost. Started from draws already in the posterior it reached ~30x.
+  cost. Started from draws already in the posterior it reached ~30x;
+  ``init="advi"`` (a mean-field Gaussian fitted by ADVI, seconds) gets
+  most of that: 1.45 ESS/s with 200 warmup steps, ~13x one NUTS chain.
+- Compile time on heavy models: on that model's GPU runs most idle time was
+  compilation, mostly of the eager operations that build the likelihood
+  (each new matrix shape is autotuned for 2-3 s). Set
+  ``JAX_COMPILATION_CACHE_DIR`` (with
+  ``JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS=0.5``) so repeat runs skip it
+  (617 s -> 191 s for a tiny run), and consider
+  ``XLA_FLAGS=--xla_gpu_autotune_level=0`` (325 s, sampler no slower here).
 - Why the warmup is built this way. Blackjax's ChEES warmup shares one step
   size across chains from the start and pools all chains into the metric.
   From a dispersed start this failed on hierarchical and pulsar-timing
@@ -160,7 +169,11 @@ result.get_samples()          # constrained; works with Predictive
   "highest")``: TF32 matrix products biased every sampler on an
   ill-conditioned target.
 - Chains start uniform in (-2, 2) in unconstrained space (NumPyro's default);
-  ``init=`` also takes ``"prior"``, a previous result, or a dict.
+  ``init=`` also takes ``"prior"``, ``"advi"`` (draws from a mean-field
+  Gaussian fitted by ADVI: near the bulk, but less dispersed than the
+  posterior, so r_hat is a weaker check), ``"pathfinder"`` (near the mode:
+  bad for hierarchical models whose mode is far from the bulk), a previous
+  result, or a dict.
 - Many short chains: ordinary r_hat needs each chain to mix on its own, so
   with few draws per chain use nested R-hat (Margossian et al. 2024).
   ``superchains=K`` starts the chains in K groups that share a starting
