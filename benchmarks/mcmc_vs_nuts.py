@@ -1,15 +1,19 @@
-"""ChEES (and MEADS, LAPS) against NumPyro NUTS on standard posteriors.
+"""ChEES, and optionally MEADS and LAPS, against NumPyro NUTS on four posteriors.
 
-Reports, per sampler and target: the minimum effective sample size over all
-constrained parameters (numpyro.diagnostics.effective_sample_size, chains x
-draws), sampling-phase gradient evaluations per effective sample, wall time
-(including compilation), and the largest disagreement of posterior means with
-NUTS in units of the NUTS posterior standard deviation.
+Each row reports, per sampler, target and seed:
 
-LAPS keeps one draw per chain, so it has no chain-based ESS. Its row reports
-gradients per chain in the grads/ESS column (equal to gradients per
-effective sample if its draws are close to independent) and, as the check of
-that, the largest deviation of its standard deviations from NUTS's.
+- the minimum effective sample size over all constrained parameters, from
+  numpyro.diagnostics.effective_sample_size over chains and draws;
+- sampling-phase gradient evaluations per effective sample;
+- wall time, compilation included;
+- the largest difference of posterior means from NUTS, in units of the NUTS
+  posterior standard deviation.
+
+LAPS returns one draw per chain, so it has no chain-based ESS. Its row puts
+gradients per chain in the grads/ESS column. That equals gradients per
+effective sample if the draws are close to independent. To check that, the
+row also reports the largest deviation of the LAPS standard deviations from
+the NUTS ones.
 
     pixi run python benchmarks/mcmc_vs_nuts.py [--targets ...] [--chees-chains 64]
 """

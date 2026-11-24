@@ -18,9 +18,10 @@ def compile_for_mcmc(
 ) -> tuple[CompiledModel, Callable]:
     """The compiled model and its log posterior density in unconstrained space.
 
-    The density is ``tempered_logdensity_fn(x, 1)``: one pass through the
-    model, with non-finite likelihoods replaced by a large negative number so
-    that a bad region is a rejection, not a NaN that poisons the adaptation.
+    The density is ``tempered_logdensity_fn(x, 1)``, which makes one pass
+    through the model. It replaces a non-finite likelihood with a large
+    negative number, so a proposal into a bad region is rejected instead of
+    putting a NaN into the adaptation.
     """
     compiled = compile_model(
         model, model_args, model_kwargs, prior_factor_sites=prior_factor_sites
@@ -35,14 +36,17 @@ def compile_for_mcmc(
 def flatten_if_needed(
     compiled: CompiledModel, logdensity_fn: Callable, positions: Any, force: bool = False
 ):
-    """Work around Blackjax's ensemble adaptations (ChEES, MEADS), which
-    assume every position leaf is at most a vector per chain: with a site of
-    two or more dimensions per chain, ``chees_adaptation`` fails to broadcast
-    (seen on a pulsar-timing model, leaf (1024, 67, k)). Such models are run
-    on one flat vector per chain; others unchanged, so their random streams
-    and results stay as they were. ``force`` flattens every model.
+    """Flatten positions to one vector per chain when Blackjax needs it.
 
-    Returns ``(logdensity_fn, positions, unflatten_draws)`` where
+    Blackjax's ChEES and MEADS adaptations assume every position leaf is at
+    most a vector per chain. With a site of two or more dimensions per chain,
+    ``chees_adaptation`` fails to broadcast. A pulsar-timing model with leaf
+    shape (1024, 67, k) failed this way. This function runs such models on
+    one flat vector per chain. Other models are left unchanged, so their
+    random streams and results stay as they were. ``force`` flattens every
+    model.
+
+    Returns ``(logdensity_fn, positions, unflatten_draws)``.
     ``unflatten_draws`` maps leaves ``(chains, samples, D)`` back to sites."""
     if not force and all(jnp.ndim(x) <= 1 for x in jax.tree.leaves(compiled.prototype)):
         return logdensity_fn, positions, lambda draws: draws
@@ -59,12 +63,16 @@ def flatten_if_needed(
 
 
 def outlier_chains(logdensity: jax.Array, threshold: float) -> jax.Array:
-    """Chains whose log density is more than ``threshold`` robust standard
-    deviations (1.4826 x median absolute deviation, at least 1 nat) below the
-    median over chains: far out of the bulk, e.g. stuck where the step size
-    tuned for the others cannot move them. A genuine second mode sits within
-    tens of nats of the main one and is not flagged at the default threshold.
-    Non-finite log densities are flagged too."""
+    """Flag chains far below the median log density over chains.
+
+    A chain is flagged when its log density is more than ``threshold``
+    robust standard deviations below the median over chains. The robust
+    standard deviation is 1.4826 times the median absolute deviation, and at
+    least 1 nat. A flagged chain is far out of the bulk, for example stuck
+    where the step size tuned for the other chains cannot move it. A genuine
+    second mode sits within tens of nats of the main one and is not flagged
+    at the default threshold. Chains with a non-finite log density are
+    flagged too."""
     finite = jnp.isfinite(logdensity)
     median = jnp.nanmedian(jnp.where(finite, logdensity, jnp.nan))
     scale = jnp.maximum(
@@ -79,9 +87,9 @@ def restart_outliers(
     """Move flagged chains onto copies of randomly chosen unflagged chains.
 
     With superchains, a superchain with any flagged chain is restarted as a
-    whole, all its chains at one healthy chain's position, so it again shares
-    a starting point. Nothing changes unless more than half the chains are
-    healthy. Returns the new positions and the mask of restarted chains."""
+    whole. All its chains move to one healthy chain's position, so they again
+    share a starting point. Nothing changes unless more than half the chains
+    are healthy. Returns the new positions and the mask of restarted chains."""
     n = flagged.shape[0]
     if superchain_size is not None:
         groups = flagged.reshape(-1, superchain_size).any(axis=1)
@@ -121,10 +129,11 @@ PATHFINDER_MAX_PATHS = 8  # default number of paths without superchains
 PATHFINDER_MAXITER = 100
 PATHFINDER_ELBO_SAMPLES = 32
 PATHFINDER_BATCH = 8  # paths run at once, and ELBO entries / evaluations per batch
-# Blackjax's L-BFGS stops when |f_k - f_{k+1}| / max(|f_k|, |f_{k+1}|, 1) < ftol:
-# relative, so its default 1e-5 stops a model with log density ~8e6 while each
-# step still gains ~80 nats (67-pulsar PTA: 3-7 of 100 iterations, chains 60
-# posterior sds out). A tiny ftol leaves maxiter / gtol to decide.
+# Blackjax's L-BFGS stops when |f_k - f_{k+1}| / max(|f_k|, |f_{k+1}|, 1) < ftol.
+# The test is relative, so the default 1e-5 stops a model with log density ~8e6
+# while each step still gains ~80 nats. On a 67-pulsar PTA it stopped after 3-7
+# of 100 iterations, with chains 60 posterior sds out. A tiny ftol leaves
+# maxiter and gtol to decide.
 PATHFINDER_FTOL = 1e-12
 
 
@@ -135,15 +144,17 @@ def pathfinder_positions(
     num_points: int,
     num_paths: int,
 ) -> Any:
-    """``num_points`` starting points from ``num_paths`` independent Pathfinder
-    runs (Zhang et al. 2022), each from a uniform(-2, 2) start; point i is a
-    draw from path ``i % num_paths``'s Gaussian approximation. A point whose
-    log density is not finite falls back to its path's uniform start.
+    """Draw ``num_points`` starting points from ``num_paths`` Pathfinder runs.
+
+    The runs (Zhang et al. 2022) are independent, each from a uniform(-2, 2)
+    start. Point i is a draw from the Gaussian approximation of path
+    ``i % num_paths``. A point with a non-finite log density falls back to
+    the uniform start of its path.
 
     Pathfinder is an L-BFGS run that keeps the best Gaussian approximation
-    along its path: a few hundred gradients per path. Its draws put the chains
-    near the posterior from the start, so the adaptation estimates the mass
-    matrix from settled chains."""
+    along its path, for a few hundred gradients per path. Its draws put the
+    chains near the posterior from the start, so the adaptation estimates the
+    mass matrix from settled chains."""
     from blackjax.vi import pathfinder
 
     if logdensity_fn is None:
@@ -198,18 +209,19 @@ def svi_positions(
     rng_key: jax.Array,
     num_points: int,
 ) -> Any:
-    """``num_points`` unconstrained draws from a NumPyro autoguide fitted to
-    the model by SVI (Adam on the ELBO, ``SVI_STEPS`` steps of
-    ``SVI_PARTICLES`` draws, skipping steps with a non-finite loss).
+    """Draw ``num_points`` unconstrained points from an autoguide fitted by SVI.
 
-    ``guide`` is an autoguide class, called as ``guide(model)``, or a
-    ready instance; ``"advi"`` means ``AutoDiagonalNormal`` (mean-field ADVI,
-    Kucukelbir et al. 2017). Unlike the mode (MAP, Pathfinder), the ELBO's
-    entropy term keeps the fit out of narrow high-density regions such as a
-    hierarchical funnel's neck. Fits are usually narrower than the posterior,
-    so the draws are less dispersed than posterior draws: r_hat is then a
-    weaker check. A draw whose log density is not finite is replaced by the
-    guide's median."""
+    The fit runs Adam on the ELBO for ``SVI_STEPS`` steps of
+    ``SVI_PARTICLES`` draws each, and skips steps with a non-finite loss.
+
+    ``guide`` is a NumPyro autoguide class, called as ``guide(model)``, or an
+    autoguide instance. ``"advi"`` means ``AutoDiagonalNormal``, which is
+    mean-field ADVI (Kucukelbir et al. 2017). MAP and Pathfinder find the
+    mode. The ELBO's entropy term instead keeps the fit out of narrow
+    high-density regions, such as the neck of a hierarchical funnel. Fits are
+    usually narrower than the posterior, so the draws are less dispersed than
+    posterior draws, and ``r_hat`` is a weaker check. A draw with a
+    non-finite log density is replaced by the guide's median."""
     import optax
     from numpyro.infer import SVI, Trace_ELBO
     from numpyro.infer.autoguide import AutoDiagonalNormal
@@ -260,12 +272,14 @@ def starting_positions(
     logdensity_fn: Callable | None = None,
     model_call: tuple[Callable, tuple, dict] | None = None,
 ) -> Any:
-    """Starting positions, leaves ``(num_chains, ...)``; see the samplers' ``init``.
+    """Starting positions with leaves ``(num_chains, ...)``.
 
-    With ``superchains=K``, K points are drawn and chains ``k*M .. (k+1)*M - 1``
-    all start at point k (M = num_chains // K), the layout nested R-hat needs.
-    ``init="pathfinder"`` needs ``logdensity_fn``; with superchains each
-    superchain's point comes from its own path.
+    See the samplers' ``init`` parameter for the choices. With
+    ``superchains=K``, K points are drawn. With M = num_chains // K, chains
+    ``k*M .. (k+1)*M - 1`` all start at point k, the layout nested R-hat
+    needs. ``init="pathfinder"`` needs ``logdensity_fn``, and with
+    superchains each superchain's point comes from its own path. ``"advi"``
+    and autoguides need ``logdensity_fn`` and ``model_call``.
     """
     if isinstance(init, str) and init == "pathfinder" and logdensity_fn is None:
         raise ValueError("init='pathfinder' needs the log density.")
@@ -317,11 +331,12 @@ def sample_chains(
     num_samples: int,
     thinning: int,
 ) -> tuple[Any, tuple]:
-    """Run all chains with a fixed kernel; keep every ``thinning``-th state.
+    """Run all chains with a fixed kernel and keep every ``thinning``-th state.
 
-    Returns the final states and, with leading axes ``(num_chains,
-    num_samples)``: positions, mean acceptance rate, any-divergent flag and
-    total leapfrog steps of the transitions behind each kept draw.
+    Returns the final states and a tuple of arrays with leading axes
+    ``(num_chains, num_samples)``. The tuple holds the positions of the kept
+    draws and, over the transitions behind each kept draw, the mean
+    acceptance rate, a flag for any divergence and the total leapfrog steps.
     """
     num_chains = jax.tree.leaves(states.position)[0].shape[0]
 

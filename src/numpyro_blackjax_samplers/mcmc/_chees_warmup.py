@@ -2,15 +2,15 @@
 
 Blackjax's ``chees_adaptation(mass_matrix_estimation="diagonal")`` pools the
 positions of all chains into one variance estimate. While the chains are still
-spread out, that estimate holds the spread *between* chains as well as the
-posterior width, and comes out far too wide (seen: 24x to 12,000x on a
-458-dimensional hierarchical model). Dual averaging then drives the step size
-towards zero, and the slow-direction length floor, fed by the same inflated
-covariance, lengthens the trajectory. This loop is Blackjax's warmup with the
-metric estimated *within* each chain (each chain's variance about its own
-mean, averaged over chains), which does not see the spread between chains.
-Step size, trajectory length and the length floor are tuned exactly as in
-Blackjax; only the variance estimator differs.
+spread out, that estimate includes the spread *between* chains as well as the
+posterior width, and comes out far too wide. On a 458-dimensional model it was
+24x to 12,000x too wide. Dual averaging then drives the step size towards
+zero. The slow-direction length floor uses the same inflated covariance, so it
+lengthens the trajectory. This module runs Blackjax's warmup with the metric
+estimated *within* each chain: each chain's variance about its own mean,
+averaged over chains. That estimate does not include the spread between
+chains. Step size, trajectory length and the length floor are tuned exactly as
+in Blackjax. Only the variance estimator differs.
 """
 
 from __future__ import annotations
@@ -92,28 +92,31 @@ def independent_warmup(
     target_acceptance_rate: float = 0.8,
     initial_inverse_mass_matrix: jax.Array | None = None,
 ):
-    """Each chain runs its own Stan-style warmup: HMC with a uniformly
-    jittered number of leapfrog steps up to ``max_leapfrog_steps``, its own
-    step size (dual averaging) and its own diagonal metric (estimated over
-    doubling windows, regularised as in Stan). Vectorised over chains with no
-    wasted work: every chain does at most ``max_leapfrog_steps`` per transition.
+    """Run a separate Stan-style warmup in each chain.
 
-    A shared step size cannot serve chains that are still far apart in a
-    posterior whose scale changes from the tails to the bulk: the chains
-    that need the smallest step set it for all, the rest crawl, and an
-    ensemble metric estimated meanwhile is too wide (seen on a 458-D pulsar
-    timing model: 64x too wide at the median, 480,000x in one red-noise
-    amplitude). Here each chain adapts to where it is.
+    Each chain runs HMC with a uniformly jittered number of leapfrog steps up
+    to ``max_leapfrog_steps``. It tunes its own step size by dual averaging,
+    and its own diagonal metric over doubling windows, regularised as in Stan.
+    The chains are vectorised, so in each transition every chain runs as many
+    steps as the longest one, at most ``max_leapfrog_steps``.
 
-    ``states`` are batched HMC states (passed in, not rebuilt from
-    positions, so the program holds one fewer copy of the gradient: on heavy
-    likelihoods compilation is a large part of the run time).
+    In a posterior whose scale changes from the tails to the bulk, one shared
+    step size cannot serve chains that are still far apart. The chains that
+    need the smallest step set it for all, and the rest barely move. An
+    ensemble metric estimated meanwhile is too wide. On a 458-D pulsar-timing
+    model it was 64x too wide at the median, and 480,000x in one red-noise
+    amplitude. Here each chain adapts to its own region.
 
-    Returns ``(states, step_sizes, inverse_mass_matrices, trace)`` with
-    per-chain step sizes ``(C,)`` and metrics ``(C, D)``; ``initial_step_size`` and
-    ``initial_inverse_mass_matrix`` may be per chain, to continue a previous
-    call. ``trace`` as for
-    :func:`within_chain_chees_warmup` (step size: median over chains).
+    ``states`` are batched HMC states. The caller passes them in, instead of
+    this function rebuilding them from positions, so the compiled program
+    holds one fewer copy of the gradient. On expensive likelihoods,
+    compilation is a large part of the run time.
+
+    Returns ``(states, step_sizes, inverse_mass_matrices, trace)``, with
+    per-chain step sizes ``(C,)`` and metrics ``(C, D)``. ``trace`` is laid
+    out as for :func:`within_chain_chees_warmup`, with the median step size
+    over chains. ``initial_step_size`` and ``initial_inverse_mass_matrix``
+    may be per chain, to continue a previous call.
     """
     num_chains, num_dim = states.position.shape
     da_init, da_update, da_final = dual_averaging()
@@ -142,8 +145,9 @@ def independent_warmup(
         delta = x - mean
         mean = jnp.where(slow, mean + delta / jnp.maximum(count, 1.0), mean)
         m2 = jnp.where(slow, m2 + delta * (x - mean), m2)
-        # end of a slow window: Stan's regularised metric; restart the
-        # window and dual averaging (around 10x the current step, as Stan)
+        # At the end of a slow window, set Stan's regularised metric and
+        # restart the window and dual averaging. Stan restarts dual averaging
+        # around 10x the current step size.
         n = count
         new_imm = (n / (n + 5.0)) * m2 / jnp.maximum(n - 1.0, 1.0) + 1e-3 * (5.0 / (n + 5.0))
         imm = jnp.where(end, new_imm, imm)
@@ -180,9 +184,12 @@ def independent_warmup(
 
 
 def unsettled_chains(logdensity, step_sizes, outlier_threshold, stiff_ratio):
-    """Chains not yet in the bulk: log-density outliers, or chains whose own
-    step size is more than ``stiff_ratio`` times below the median (still in a
-    region much stiffer than where most chains are)."""
+    """Flag chains not yet in the bulk.
+
+    A chain is unsettled if it is a log-density outlier, or if its own step
+    size is more than ``stiff_ratio`` times below the median. A small step
+    size means the chain is still in a region much stiffer than where most
+    chains are."""
     from numpyro_blackjax_samplers.mcmc._run import outlier_chains
 
     stiff = step_sizes < jnp.median(step_sizes) / stiff_ratio
@@ -200,17 +207,24 @@ def settle_chains(
     outlier_threshold: float,
     stiff_ratio: float,
 ):
-    """Blocks of :func:`independent_warmup`, ``num_steps // 2`` transitions
-    each, continuing each chain's step size and metric: two blocks, then more
-    while any chain is unsettled (:func:`unsettled_chains`), at most
-    ``max_extensions`` more. One loop body serves all blocks, so the program
-    holds a single copy of this phase's kernel.
+    """Run blocks of :func:`independent_warmup` until the chains settle.
 
-    Returns a dict: ``states``, per-chain ``step_sizes`` and
-    ``inverse_mass_matrices``, ``extensions`` run, per-chain ``gradients``,
-    per-chain ``last_acceptance`` (mean over the last half of the last block),
-    and per-transition ``acceptance`` (mean over chains) and ``step_size``
-    (median over chains), NaN after the last block run."""
+    Each block has ``num_steps // 2`` transitions and continues each chain's
+    step size and metric. Two blocks always run. Up to ``max_extensions``
+    more run while any chain is unsettled, as :func:`unsettled_chains`
+    decides. One loop body runs all blocks, so the compiled program holds a
+    single copy of this phase's kernel.
+
+    Returns a dict with these keys:
+
+    - ``states``: the final states.
+    - ``step_sizes``, ``inverse_mass_matrices``: per chain.
+    - ``extensions``: the number of extra blocks run.
+    - ``gradients``: per chain.
+    - ``last_acceptance``: per chain, the mean over the last half of the
+      last block.
+    - ``acceptance``, ``step_size``: per transition, the mean acceptance
+      and median step size over chains, NaN after the last block run."""
     num_chains, num_dim = positions.shape
     block = max(num_steps // 2, 1)
     max_blocks = 2 + max_extensions
@@ -271,11 +285,13 @@ def within_chain_chees_warmup(
 ):
     """Drop-in for ``blackjax.chees_adaptation(..., mass_matrix_estimation="diagonal")``.
 
-    Returns an object with ``run(rng_key, positions, step_size, optim, num_steps,
-    *, max_sampling_steps)`` giving ``((states, parameters), trace)``; ``trace``
-    has ``trace.info.acceptance_rate``, ``trace.info.num_integration_steps`` and
+    Returns an object with a method ``run(rng_key, positions, step_size, optim,
+    num_steps, *, max_sampling_steps, initial_states=None)``, which returns
+    ``((states, parameters), trace)``. ``trace`` has
+    ``trace.info.acceptance_rate``, ``trace.info.num_integration_steps`` and
     ``trace.adaptation_state.step_size``, per step. Positions are flat
-    ``(num_chains, num_dim)`` arrays.
+    ``(num_chains, num_dim)`` arrays. ``initial_states`` reuses the log
+    density and gradient of existing states.
     """
 
     def run(rng_key, positions, step_size, optim, num_steps, *, max_sampling_steps=1000,
@@ -363,7 +379,7 @@ def within_chain_chees_warmup(
 
         if initial_states is None:
             states = jax.vmap(lambda p: dynamic_hmc.init(p, logdensity_fn, 0))(positions)
-        else:  # reuse the log density and gradient: no extra copy of the gradient
+        else:  # reuse the log density and gradient, with no extra copy of the gradient
             states = dynamic_hmc.DynamicHMCState(
                 initial_states.position, initial_states.logdensity,
                 initial_states.logdensity_grad, jnp.zeros(positions.shape[0], int),

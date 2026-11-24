@@ -21,60 +21,80 @@ class LAPS:
     """LAPS (Robnik et al. 2026, arXiv:2601.16696) on a NumPyro model.
 
     Many chains run in lockstep in two phases. Phase 1 is unadjusted
-    microcanonical Langevin dynamics (MCLMC) with the step size and
-    trajectory length tuned from the ensemble, run until the ensemble's
-    equipartition diagnostic says it has converged (or ``num_burn_in``
-    steps). Phase 2 is Metropolis-adjusted MCLMC with a diagonal metric from
+    microcanonical Langevin dynamics (MCLMC), with the step size and
+    trajectory length tuned from the ensemble. It runs until the ensemble's
+    equipartition diagnostic reports convergence, or for ``num_burn_in``
+    steps. Phase 2 is Metropolis-adjusted MCLMC with a diagonal metric from
     the ensemble variance, which removes the bias of phase 1. The draws are
-    the chains' final states: one per chain, so use many chains (the paper
-    suggests at least 128-256; 1000s on a GPU). Wraps
+    the chains' final states, one per chain, so use many chains. The paper
+    suggests at least 128-256, and 1000s on a GPU. The class wraps
     :func:`blackjax.adaptation.laps.laps`.
 
-    Experimental. On this package's CPU benchmarks LAPS spent 2200-3000
-    gradients per chain for its one draw per chain, while ChEES chains of
-    similar length gave hundreds of effective samples each; it has not been
-    tested on a GPU. (A separate benchmark found LAPS reaches moderate
-    ensemble accuracy from a poor start in fewer gradients per chain than
-    ChEES, which measures convergence speed, not cost per draw.) On GPUs with
-    float32, set
-    ``jax.config.update("jax_default_matmul_precision", "highest")``: TF32
+    LAPS is experimental. On this package's CPU benchmarks LAPS spent
+    2200-3000 gradients per chain for its one draw per chain, while ChEES
+    chains of similar length gave hundreds of effective samples each. LAPS
+    has not been tested on a GPU. A separate benchmark found that LAPS
+    reaches moderate ensemble accuracy from a poor start in fewer gradients
+    per chain than ChEES. That benchmark measures convergence speed, not cost
+    per draw. On GPUs with float32, set
+    ``jax.config.update("jax_default_matmul_precision", "highest")``. TF32
     matrix products biased every sampler tested on an ill-conditioned target.
 
     Parameters
     ----------
     model
-        A NumPyro model with continuous latent sites, at least two
-        unconstrained dimensions (microcanonical dynamics is degenerate in one).
+        A NumPyro model with continuous latent sites and at least two
+        unconstrained dimensions. Microcanonical dynamics is degenerate in one
+        dimension.
     num_chains
-        Chains, and so draws. Must be divisible by the number of devices.
+        Number of chains, which is also the number of draws. Must be divisible
+        by the number of devices.
     num_burn_in
-        Maximum phase-1 steps (one gradient each). With ``early_stop``
-        phase 1 stops when converged, but not before 20% of this. Phase 1
-        has no preconditioning (identity metric in Blackjax), so posteriors
-        with very different scales need more: a 204-D hierarchical regression
-        with scales from 0.01 to 1 needed about 5000. A warning is raised when
-        phase 2's acceptance ends far below its target, the sign that phase 1
-        had not converged.
+        Maximum number of phase-1 steps, one gradient each. With
+        ``early_stop``, phase 1 stops when converged, but not before 20% of
+        this number. Phase 1 has no preconditioning, since Blackjax uses an
+        identity metric there, so posteriors with very different scales need
+        more steps. A 204-D hierarchical regression with scales from 0.01 to 1
+        needed about 5000. ``run`` warns when phase 2's acceptance ends
+        below half its target, a sign that phase 1 had not converged.
     num_gradients
-        Phase-2 gradient budget per chain. Phase 2 makes ``num_gradients //
-        (gradients_per_step * steps_per_sample)`` adjusted transitions; the
-        step size is tuned to the acceptance target during the first half.
+        Phase-2 gradient budget per chain. Phase 2 makes
+        ``num_gradients // (gradients_per_step * steps_per_sample)`` adjusted
+        transitions. The step size is tuned to the acceptance target during
+        the first half.
     steps_per_sample
         Integration steps per adjusted transition.
     early_stop
         Stop phase 1 once the ensemble has converged.
     diagonal_preconditioning
-        Diagonal metric from the ensemble variance in phase 2.
+        Use a diagonal metric from the ensemble variance in phase 2.
     target_acceptance_rate
-        Phase-2 target; ``None`` uses Blackjax's default (0.7 up to 200
-        dimensions, 0.9 above).
+        Phase-2 acceptance target. ``None`` uses Blackjax's default, which is
+        0.7 up to 200 dimensions and 0.9 above.
     devices
-        Devices to spread the chains over; default all of ``jax.devices()``.
+        Devices to spread the chains over. The default is all of
+        ``jax.devices()``.
     init
-        Where the chains start: ``"uniform"`` (default; uniform in ``(-2, 2)``
-        in unconstrained space), ``"prior"``, or draws from a previous result
-        (SMC, MCMC, ensemble) or a dict of unconstrained positions with leaves
-        ``(n, ...)``.
+        Where the chains start. ``"uniform"`` (default) draws uniformly in
+        ``(-2, 2)`` in unconstrained space, NumPyro's default for NUTS.
+
+        Other choices:
+
+        - ``"prior"``: prior draws.
+        - ``"pathfinder"``: draws from Pathfinder runs (Zhang et al. 2022)
+          started uniformly, up to 8 paths. The
+          Pathfinder Gaussian sits near the posterior mode. It fixed stuck
+          chains on a 24-D hierarchical model, whose mode is in the bulk. On
+          a 4298-D PTA noise model the mode is hundreds of posterior sds out
+          in some red-noise parameters, and ChEES collapsed.
+        - ``"advi"``: fits NumPyro's ``AutoDiagonalNormal`` guide by SVI and
+          draws the starting points from it. The ELBO keeps the guide near
+          the bulk of the posterior, not at the mode. Any NumPyro autoguide
+          class or instance, such as
+          ``AutoLowRankMultivariateNormal``, is fitted the same way. This is
+          the ChEES default.
+        - draws from a previous SMC, MCMC or ensemble result, or a dict of
+          unconstrained positions with leaves ``(n, ...)``.
     prior_factor_sites
         Factor sites that belong to the prior (see :func:`compile_model`).
     """
@@ -140,8 +160,8 @@ class LAPS:
                 )
 
         else:
-            # a pool with one starting point per chain; LAPS's sample_init gets
-            # only a key, so each chain picks a pool member at random
+            # A pool with one starting point per chain. LAPS's sample_init gets
+            # only a key, so each chain picks a pool member at random.
             pool = jax.vmap(lambda p: ravel_pytree(p)[0])(
                 starting_positions(
                     compiled, self.init, init_key, self.num_chains, None, logdensity_fn,
@@ -183,16 +203,17 @@ class LAPS:
             "trajectory_length": float(phase_2["L"][-1]),
             "target_acceptance_rate": float(target_acceptance),
             "burn_in_steps": burn_in_steps,
-            # Blackjax's criterion is strict: accurate runs often use the whole
-            # budget, so this alone is not a failure signal
+            # Blackjax's criterion is strict. Accurate runs often use the whole
+            # budget, so a full-length phase 1 alone does not signal failure.
             "burn_in_stopped_early": burn_in_steps < self.num_burn_in,
             "adjusted_transitions": adjusted,
         }
         num_gradients = burn_in_steps + adjusted * int(gradients_per_step) * self.steps_per_sample
         final_acceptance = float(phase_2["acc_prob"][-1])
         if final_acceptance < 0.5 * float(target_acceptance):
-            # seen on a 204-D hierarchical regression with 1000 burn-in steps:
-            # acceptance 0.14, posterior sd off by 2x; 5000 steps fixed it
+            # On a 204-D hierarchical regression with 1000 burn-in steps, the
+            # acceptance was 0.14 and the posterior sd was off by 2x. 5000
+            # steps fixed it.
             warnings.warn(
                 f"LAPS phase 2 ended at acceptance {final_acceptance:.2f} (target "
                 f"{float(target_acceptance):.2f}): phase 1 probably did not converge "

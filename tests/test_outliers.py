@@ -66,7 +66,8 @@ def test_trapped_chains_warn_and_restart_fixes(restart):
     # restarts them too.
     model = small_hierarchical()
     kwargs: dict[str, Any] = dict(num_chains=32, num_warmup=500, num_samples=500,
-                                  mass_matrix="diagonal", first_phase="ensemble")
+                                  mass_matrix="diagonal", first_phase="ensemble",
+                                  init="uniform")
     with pytest.warns(UserWarning, match="started sampling"):
         bad = ChEES(model, restart_outliers=False, **kwargs).run(jax.random.key(3))
     assert int(bad.parameters["outliers_at_sampling_start"]) == 4

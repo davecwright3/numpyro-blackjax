@@ -1,15 +1,18 @@
 """ESS per second: NumPyro NUTS against many short ChEES chains.
 
-NUTS: --nuts-chains chains x (1000 warmup, 1000 draws), sequential on one
-device or parallel over CPU cores (--chain-method parallel); ESS from numpyro.diagnostics (min over parameters);
-time of a second run on the same MCMC object (compilation cached).
+NUTS runs --nuts-chains chains of 1000 warmup steps and 1000 draws, one after
+another on one device, or in parallel over CPU cores with --chain-method
+parallel. ESS comes from numpyro.diagnostics, as the minimum over parameters.
+The time is that of a second run on the same MCMC object, with compilation
+cached.
 
-ChEES: --chains chains in --superchains groups, --samples draws per chain.
-ESS is the standard multi-chain estimate over the whole ensemble (min over
-parameters, median over --runs seeds). With few draws per chain it can only
-see autocorrelation up to lag samples - 1, so it is cross-checked against an
-ESS by replication, sd_ref^2 / var_runs(mean) (rough: +-50% with 10 runs).
-Time is the median run after the first.
+ChEES runs --chains chains in --superchains groups, with --samples draws per
+chain. ESS is the standard multi-chain estimate over the whole ensemble, as
+the minimum over parameters and the median over --runs seeds. With few draws
+per chain this estimate sees autocorrelation only up to lag samples - 1. The
+script therefore also prints an ESS by replication,
+sd_ref^2 / var_runs(mean), which is accurate to about +-50% with 10 runs.
+The time is the median over the runs after the first.
 
     python benchmarks/ess_per_second.py --samplers nuts chees
 """
@@ -72,7 +75,7 @@ for name in a.targets:
             secs.append(time.perf_counter() - t)
             x = flat({k: v.reshape((-1,) + v.shape[2:]) for k, v in by_chain.items()})
             means.append(x.mean(0))
-            # standard multi-chain ESS over the whole ensemble (not timed)
+            # standard multi-chain ESS over the whole ensemble, not timed
             ens.append(min(float(np.min(effective_sample_size(np.asarray(v)))) for v in by_chain.values()))
         means, s = np.stack(means[1:]), float(np.median(secs[1:]))
         ess_rep = ref_sd**2 / means.var(0, ddof=1)

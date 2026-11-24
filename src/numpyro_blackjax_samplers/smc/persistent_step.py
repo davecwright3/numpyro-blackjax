@@ -1,4 +1,4 @@
-r"""Persistent sampling (Karamanis et al. 2025) in reweight -> resample -> move order.
+r"""Persistent sampling (Karamanis et al. 2025) in the order reweight, resample, move.
 
 Persistent sampling keeps the particles of every iteration. To move from
 :math:`\lambda_{t-1}` to :math:`\lambda_t` it resamples :math:`N` particles
@@ -11,11 +11,13 @@ against the mixture of the previous tempered targets (their Eqs. 14-16):
         {\frac1t \sum_{j<t} L(x_i)^{\lambda_j} / \hat Z_j}, \qquad
     \hat Z_t = \frac{1}{tN} \sum_i w_i.
 
-The resampled particles are then tuned on and moved exactly as in
-:mod:`~numpyro_blackjax_samplers.smc.step` (D1), and stored as row :math:`t`.
+The mutation is then tuned on the resampled particles and moves them, as in
+:mod:`~numpyro_blackjax_samplers.smc.step` (D1). The moved particles are
+stored as row :math:`t`.
 
-Differences from ``blackjax.smc.persistent_sampling`` /
-``adaptive_persistent_sampling``, which supply the algorithm:
+Blackjax's ``blackjax.smc.persistent_sampling`` and
+``adaptive_persistent_sampling`` implement the same algorithm. This module
+differs from them as follows:
 
 - the mutation is tuned on the resampled particles (Blackjax fixes the MCMC
   parameters at build time);
@@ -24,9 +26,9 @@ Differences from ``blackjax.smc.persistent_sampling`` /
   candidate :math:`\lambda_t`, so it is kept and updated by one term per
   iteration. Weights, :math:`\hat Z` and the ESS then cost :math:`O(TN)`, not
   :math:`O(T^2 N)`, per evaluation of the temperature solver;
-- stored log likelihoods are centred: a reference :math:`c` is subtracted from
-  every :math:`\ell` and :math:`\lambda_j c` from every :math:`\log \hat Z_j`.
-  This leaves the weights unchanged and keeps
+- stored log likelihoods are centred. The kernel subtracts a reference
+  :math:`c` from every :math:`\ell` and :math:`\lambda_j c` from every
+  :math:`\log \hat Z_j`. This leaves the weights unchanged and keeps
   :math:`\lambda_j \ell - \log \hat Z_j` free of cancellation when
   :math:`|\log L|` is large. :math:`c` follows the largest log likelihood of
   the newest particles;
@@ -34,11 +36,11 @@ Differences from ``blackjax.smc.persistent_sampling`` /
   (all rows at :math:`\lambda = 0`), so that the first temperature step has
   a solution instead of repeating MCMC at :math:`\lambda = 0`.
 
-The prior need not be normalised: the weights use only :math:`\ell`,
+The prior need not be normalised. The weights use only :math:`\ell`,
 :math:`\lambda_j` and :math:`\hat Z_j`, so an unnormalised starting density
 makes :math:`\log Z` relative to its normaliser.
 
-This module follows Blackjax's ``init`` / ``build_kernel`` conventions and
+This module follows Blackjax's ``init`` and ``build_kernel`` conventions and
 does not depend on NumPyro.
 """
 
@@ -70,7 +72,8 @@ class PersistentState(NamedTuple):
     """All particles so far, in fixed-size buffers of ``num_rows_max`` rows.
 
     Rows ``>= num_rows`` are unused. Log likelihoods and ``log_Z`` are
-    centred (see module docstring); ``centre`` is the reference.
+    centred, as described in the module docstring. ``centre`` is the
+    reference value :math:`c`.
     """
 
     positions: Any  # leaves (num_rows_max, N, ...)
@@ -96,7 +99,7 @@ class PersistentInfo(NamedTuple):
 
 
 def num_initial_rows(target_ess: float) -> int:
-    """Batches of prior draws the run starts from."""
+    """Number of batches of prior draws that a run without ``init`` starts from."""
     return int(math.floor(target_ess)) + 1
 
 
@@ -105,10 +108,13 @@ def _dtype(x):
 
 
 def log_weights(state: PersistentState, tempering_param, num_rows=None) -> jax.Array:
-    """Log MIS weights of every stored particle for the target at
-    ``tempering_param``, using the first ``num_rows`` rows (default: all
-    filled). Unnormalised, ``-inf`` for unused rows. Their ``logsumexp``
-    minus ``log(num_rows * N)`` is the centred ``log Z`` estimate."""
+    """Log MIS weights of every stored particle for the target at ``tempering_param``.
+
+    The mixture uses the first ``num_rows`` rows, by default all filled rows.
+    The weights are unnormalised, and ``-inf`` for unused rows. Their
+    ``logsumexp`` minus ``log(num_rows * N)`` is the centred ``log Z``
+    estimate.
+    """
     num_rows = state.num_rows if num_rows is None else num_rows
     rows = jnp.arange(state.loglikelihood.shape[0])[:, None]
     lw = (
@@ -134,8 +140,11 @@ def init(
     max_steps: int,
     batch_size: int = 0,
 ) -> PersistentState:
-    """``particles``: exact prior draws with leaves
-    ``(num_initial_rows * N, ...)``."""
+    """Build the initial state from exact draws of the target at lambda = 0.
+
+    That target is the prior, or the reference posterior on a reference path.
+    ``particles`` has leaves of shape ``(num_initial_rows * N, ...)``.
+    """
     leaves = jax.tree.leaves(particles)
     num_particles = leaves[0].shape[0] // num_initial_rows
     num_rows_max = num_initial_rows + max_steps
@@ -186,9 +195,11 @@ def build_kernel(
     """Build ``kernel(rng_key, state) -> (state, info)``.
 
     ``target_ess`` is the effective sample size of the persistent ensemble to
-    aim for, as a multiple of the number of particles; it may exceed 1.
+    aim for, as a multiple of the number of particles. It may exceed 1. The
+    kernel scales it by the fraction of stored particles with nonzero
+    likelihood, and caps it at their number.
     ``tempered_logdensity_fn(position, tempering_param)`` is the mutation's
-    target; it defaults to ``logprior_fn + tempering_param *
+    target. It defaults to ``logprior_fn + tempering_param *
     loglikelihood_fn``. Pass ``CompiledModel.tempered_logdensity_fn`` so that
     a reference path evaluates each model only once.
     """
@@ -234,7 +245,7 @@ def build_kernel(
         ess = jnp.exp(_log_ess(lw))
         flat_weights = jnp.exp(lw - log_total).reshape(-1)
 
-        # random relabelling before resampling, as in step.py: copies of one
+        # Random relabelling before resampling, as in step.py. Copies of one
         # ancestor end up contiguous and ancestors in random order, so the
         # cross-fitting halves are random with respect to lineage.
         permutation = jax.random.permutation(permutation_key, flat_weights.shape[0])

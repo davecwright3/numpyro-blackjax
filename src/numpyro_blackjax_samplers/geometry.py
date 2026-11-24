@@ -1,11 +1,11 @@
-"""Metric estimators: particle populations -> inverse mass matrices.
+"""Metric estimators, which compute an inverse mass matrix from a particle population.
 
-A metric estimator is a function ``(positions, grads) -> inverse_mass_matrix``
-where ``positions`` and ``grads`` have shape ``(num_particles, dim)``: the
-particles, equally weighted and distributed according to the current target,
-and the gradient of the current target's log density at each of them. The
-result is anything Blackjax's ``default_metric`` accepts: a ``(dim,)`` diagonal,
-a ``(dim, dim)`` dense matrix, or a ``LowRankInverseMassMatrix``.
+A metric estimator is a function ``(positions, grads) -> inverse_mass_matrix``.
+``positions`` holds the particles, equally weighted and distributed according
+to the current target. ``grads`` holds the gradient of the current target's
+log density at each particle. Both have shape ``(num_particles, dim)``. The
+result can be anything Blackjax's ``default_metric`` accepts: a ``(dim,)``
+diagonal, a ``(dim, dim)`` dense matrix, or a ``LowRankInverseMassMatrix``.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ def fisher_diag(positions: jax.Array, grads: jax.Array) -> jax.Array:
     :math:`\sqrt{\operatorname{Var}[x] / \operatorname{Var}[\nabla \log \pi]}`.
 
     Blackjax's ``fisher_score_diagonal`` estimator (Seyboldt et al.), evaluated
-    from population moments. Equal to the variance for a Gaussian target.
+    from population moments. It equals the variance for a Gaussian target.
     """
     return fisher_score_diagonal_from_moments(
         jnp.var(positions, axis=0), jnp.var(grads, axis=0)
@@ -63,8 +63,8 @@ def fisher_diag(positions: jax.Array, grads: jax.Array) -> jax.Array:
 def score_diag(positions: jax.Array, grads: jax.Array) -> jax.Array:
     r"""Inverse score variance, :math:`1 / \operatorname{Var}[\nabla \log \pi]`.
 
-    Uses gradients only. For a Gaussian target it equals the variance; for a
-    mixture of well-separated modes it tracks the widths of the modes rather
+    It uses gradients only. For a Gaussian target it equals the variance. For
+    a mixture of well-separated modes it tracks the widths of the modes rather
     than their separation.
     """
     del positions
@@ -140,12 +140,12 @@ class BlockMetric:
 def block(sites, diagonal: str | MetricEstimator = "fisher_diag") -> BlockMetric:
     """Dense (shrunk sample covariance) on ``sites``, ``diagonal`` elsewhere.
 
-    For models where a few sites are strongly correlated with each other (for
-    example the parameters of one signal) and the rest are close to
-    independent. The result is exactly that block matrix, written as a
-    Blackjax ``LowRankInverseMassMatrix`` whose rank is the block size, so
-    its cost is ``O(dim * block size)`` and it suits models with thousands
-    of dimensions. Needs float64.
+    Use it for models where a few sites are strongly correlated with each
+    other, for example the parameters of one signal, and the rest are close to
+    independent. The result is that block matrix, written as a Blackjax
+    ``LowRankInverseMassMatrix`` with rank equal to the block size. Its cost
+    is ``O(dim * block size)``, so it suits models with thousands of
+    dimensions. Needs float64.
     """
     return BlockMetric(sites, diagonal)
 

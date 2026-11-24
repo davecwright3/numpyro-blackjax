@@ -1,12 +1,13 @@
-r"""One step of adaptive tempered SMC, in reweight -> resample -> move order.
+r"""One step of adaptive tempered SMC, in the order reweight, resample, move.
 
 The targets are :math:`\pi_\lambda(x) \propto p_0(x)\,L(x)^\lambda` for
 :math:`\lambda` from 0 to 1. The state holds *equally weighted* particles from
 :math:`\pi_{\lambda_{t-1}}` and their cached log likelihoods. One step:
 
 1. choose :math:`\delta` so that the effective sample size of the incremental
-   weights :math:`L(x_i)^\delta` equals ``target_ess`` (no likelihood
-   evaluations: the log likelihoods are cached);
+   weights :math:`L(x_i)^\delta` equals ``target_ess`` times the fraction of
+   particles with nonzero likelihood. This needs no likelihood evaluations,
+   because the log likelihoods are cached;
 2. accumulate the evidence increment
    :math:`\log \tfrac1N \sum_i L(x_i)^\delta`;
 3. resample;
@@ -14,15 +15,15 @@ The targets are :math:`\pi_\lambda(x) \propto p_0(x)\,L(x)^\lambda` for
    :math:`\pi_{\lambda_t}`, :math:`\lambda_t = \lambda_{t-1} + \delta`, tuned
    from the resampled population.
 
-``blackjax.smc.tempered`` runs the same Feynman-Kac model in resample -> move
--> reweight order, where the move targets the *previous* temperature and the
-state is weighted. The order used here means the first step does not spend
-MCMC on exact prior draws, the final particles have been moved under the
-posterior and are equally weighted, and the kernel is tuned on the exact
-target it is about to be applied to.
+``blackjax.smc.tempered`` runs the same Feynman-Kac model in the order
+resample, move, reweight. There the move targets the *previous* temperature
+and the state is weighted. The order used here has three effects. The first
+step spends no MCMC on exact prior draws. The final particles are equally
+weighted and have been moved under the posterior. The kernel is tuned on the
+same target that it then moves the particles under.
 
-This module follows Blackjax's ``init`` / ``build_kernel`` conventions and does
-not depend on NumPyro.
+This module follows Blackjax's ``init`` and ``build_kernel`` conventions and
+does not depend on NumPyro.
 """
 
 from __future__ import annotations
@@ -58,8 +59,9 @@ class TemperedInfo(NamedTuple):
 def _zero_likelihood_threshold(dtype) -> float:
     """Log likelihoods below this are treated as zero likelihood.
 
-    Matches the floor that ``compile_model`` substitutes for non-finite log
-    likelihoods (``-1e-6 * finfo.max``), with a margin.
+    The threshold is ten times closer to zero than the floor that
+    ``compile_model`` substitutes for non-finite log likelihoods,
+    ``-1e-6 * finfo.max``. Floored values therefore count as zero likelihood.
     """
     return -1e-7 * float(jnp.finfo(dtype).max)
 
@@ -71,7 +73,11 @@ def init(
     mutation: Mutation,
     batch_size: int = 0,
 ) -> TemperedState:
-    """Build the initial state from exact draws of the prior (leaves ``(N, ...)``)."""
+    """Build the initial state from exact draws of the target at lambda = 0.
+
+    That target is the prior, or the reference posterior on a reference path.
+    ``particles`` has leaves of shape ``(N, ...)``.
+    """
     loglikelihood = map_particles(loglikelihood_fn, batch_size)(particles)
     return TemperedState(
         particles=particles,
@@ -110,7 +116,7 @@ def build_kernel(
     tempered_logdensity_fn
         ``(position, tempering_param) -> scalar``, the tempered target used by
         the mutation. Defaults to ``logprior_fn + tempering_param *
-        loglikelihood_fn``; pass ``CompiledModel.tempered_logdensity_fn`` so
+        loglikelihood_fn``. Pass ``CompiledModel.tempered_logdensity_fn`` so
         that a reference path evaluates each model only once.
     """
     if tempered_logdensity_fn is None:
@@ -124,11 +130,11 @@ def build_kernel(
         resampling_key, mutation_key = jax.random.split(rng_key)
         num_particles = state.loglikelihood.shape[0]
 
-        # Particles with (numerically) zero likelihood lose all their weight
-        # for any delta > 0, however small. They cap the reachable effective
-        # sample size at the number of remaining particles, so the target is
-        # taken relative to that number; otherwise a likelihood that vanishes
-        # on part of the prior would stall the schedule at delta ~ 0.
+        # Particles with numerically zero likelihood lose all their weight for
+        # any delta > 0. They cap the reachable effective sample size at the
+        # number of remaining particles, so the target is taken relative to
+        # that number. Without this, a likelihood that vanishes on part of the
+        # prior would stall the schedule at delta near 0.
         alive = state.loglikelihood > _zero_likelihood_threshold(
             state.loglikelihood.dtype
         )

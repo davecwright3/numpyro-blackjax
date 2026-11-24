@@ -1,8 +1,9 @@
 """Sweep target_ess, num_particles and num_mcmc_steps on one mixture target.
 
 Tests the hypothesis that more temperature steps after the modes separate
-increase the mode-weight variance (resampling noise accumulates while HMC
-cannot move particles between modes)."""
+increase the mode-weight variance, because resampling noise accumulates while
+HMC cannot move particles between modes.
+"""
 
 import argparse
 

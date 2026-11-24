@@ -1,6 +1,7 @@
-"""Shared helpers for the Phase 4 benchmarks (not package code).
+"""Helpers shared by the Phase 4 benchmarks. They are not package code.
 
-Run from the repository root, e.g. ``pixi run python benchmarks/metrics.py``.
+Run the benchmarks from the repository root, for example
+``pixi run python benchmarks/metrics.py``.
 """
 
 import sys
@@ -22,7 +23,8 @@ TARGETS = {
     "2d-widths": dict(dim=2, posterior_weights=[0.5, 0.5], sigmas=[0.2, 0.6]),
     "10d-widths": dict(dim=10, posterior_weights=[0.5, 0.5], sigmas=[0.2, 0.3]),
     # Expected failure of tempering: at intermediate temperatures the narrow
-    # mode holds a fraction ~ 3**(-10 (1 - lambda)) of the mass and dies out.
+    # mode holds about 3**(-10 (1 - lambda)) of the mass and loses all its
+    # particles.
     "10d-widths-3x": dict(dim=10, posterior_weights=[0.5, 0.5], sigmas=[0.2, 0.6]),
 }
 
@@ -32,7 +34,10 @@ def target(name):
 
 
 def summarise(mixture, x, log_Z, num_grad=None):
-    """x: (R, N, d) final particles; log_Z: (R,)."""
+    """Errors of mode weight and log Z over R runs.
+
+    ``x`` holds the final particles, shape (R, N, d), and ``log_Z`` has shape (R,).
+    """
     x = np.asarray(x)
     fractions = np.asarray(mixture.mode_fractions(x))[:, 0]
     w = mixture.posterior_weights[0]

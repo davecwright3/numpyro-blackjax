@@ -1,8 +1,8 @@
 """Mutation kernels for SMC: an MCMC kernel together with its tuning rule.
 
 A :class:`Mutation` moves a population of equally weighted particles under a
-target log density and carries its own tuning parameters from one SMC step to
-the next. It knows nothing about tempering or about NumPyro.
+target log density. It returns its tuning parameters, and the SMC step passes
+them to the next mutation. It does not depend on tempering or on NumPyro.
 """
 
 from __future__ import annotations
@@ -69,8 +69,11 @@ class HMCParams(NamedTuple):
 
 
 def map_particles(fn: Callable, batch_size: int) -> Callable:
-    """``vmap`` over the leading (particle) axis, or sequential batches of
-    ``batch_size`` particles when ``batch_size > 0`` to bound peak memory."""
+    """Map ``fn`` over the leading particle axis.
+
+    With ``batch_size > 0`` the particles go through in sequential batches of
+    ``batch_size``, to bound peak memory. Otherwise ``fn`` is ``vmap``-ed.
+    """
     if batch_size > 0:
         return lambda *args: jax.lax.map(
             lambda a: fn(*a), args, batch_size=batch_size
@@ -83,8 +86,10 @@ def _ravel_particles(tree) -> jax.Array:
 
 
 class GlobalMove(NamedTuple):
-    """Configuration of the independence Metropolis-Hastings move, see
-    :func:`gmm_move`."""
+    """Configuration of the independence Metropolis-Hastings move.
+
+    Build one with :func:`gmm_move`.
+    """
 
     sites: tuple[str, ...] | None
     num_components: int
@@ -111,33 +116,35 @@ def gmm_move(
     values :math:`y \sim q` for those sites, keeping the others, and accepts
     with probability
     :math:`\min\{1, \pi(x')\,q(x_S) / (\pi(x)\,q(y))\}`.
-    The proposal does not depend on the current position, so this is the one
-    move that can carry particles between well-separated modes, and so
+    The proposal does not depend on the current position. This makes it the
+    only move that can take particles between well-separated modes, and so
     correct mode weights that resampling got wrong.
 
-    The mixture is fitted with the same cross-fitting as the metric (fitted on
-    one half of the population, used to move the other), so that a particle's
-    proposal does not depend on that particle.
+    The mixture uses the same cross-fitting as the metric. A mixture fitted on
+    one half of the population moves the other half, so a particle's proposal
+    does not depend on that particle.
 
     Parameters
     ----------
     sites
-        Names of the latent sites the move updates. Choose the few sites that
-        carry the multimodality; a full-covariance mixture over many
-        dimensions is poorly estimated from the particles.
+        Names of the latent sites the move updates. Choose the few multimodal
+        sites. The particles give a poor estimate of a full-covariance mixture
+        over many dimensions.
     num_components
         Mixture components. More components than modes is harmless.
     num_em_iterations
         EM iterations per fit. The fit costs ``O(num_em_iterations * K * N
-        * m^2)`` per mutation, which matters only for very cheap likelihoods.
+        * m^2)`` per mutation. This cost matters only when the likelihood is
+        cheap to evaluate.
     covariance
         ``"full"`` or ``"diag"`` component covariances.
     covariance_scale
         Multiplies the component standard deviations of the proposal.
     weight_floor
         The proposal's component weights are
-        ``(1 - weight_floor) * fitted + weight_floor / num_components``, so a
-        mode with few particles is still proposed often.
+        ``(1 - weight_floor) * fitted + weight_floor / num_components``. Every
+        component therefore has weight at least ``weight_floor /
+        num_components``, and a mode with few particles is still proposed.
     """
     if not 0.0 <= weight_floor <= 1.0:
         raise ValueError("weight_floor must be in [0, 1].")
@@ -155,9 +162,12 @@ AUTO_GLOBAL_MOVE_MAX_DIM = 32
 
 
 def resolve_global_move(global_move, dim: int) -> GlobalMove | None:
-    """``"auto"`` -> ``gmm_move()`` over all sites if ``dim <=
-    AUTO_GLOBAL_MOVE_MAX_DIM``, else no global move. ``None`` and
-    :class:`GlobalMove` instances pass through."""
+    """Resolve ``global_move`` for a model with ``dim`` unconstrained dimensions.
+
+    ``"auto"`` becomes ``gmm_move()`` over all sites if
+    ``dim <= AUTO_GLOBAL_MOVE_MAX_DIM``, and no global move otherwise.
+    ``None`` and :class:`GlobalMove` instances are returned unchanged.
+    """
     if isinstance(global_move, str):
         if global_move != "auto":
             raise ValueError("global_move must be 'auto', None or a gmm_move(...).")
@@ -180,7 +190,7 @@ def hmc_mutation(
 ) -> Mutation:
     r"""Fixed-length HMC, retuned from the particle population at every SMC step.
 
-    Tuning, all shared across particles:
+    All tuning parameters are shared across particles:
 
     - **Metric.** Re-estimated at the start of each mutation from the particles
       and the gradients of the *current* target at them (see
@@ -190,12 +200,13 @@ def hmc_mutation(
       :math:`\bar a` the mean acceptance rate over particles. Because the metric
       is re-estimated per temperature, the step size is in metric-normalised
       units and carries over between temperatures. Each particle's step size is
-      jittered by ``±step_size_jitter`` to avoid resonances.
+      multiplied by a uniform draw from ``[1 - step_size_jitter,
+      1 + step_size_jitter]`` to avoid resonances.
     - **Trajectory length.** ``trajectory_length`` is in metric-normalised
       units, where a well-preconditioned target has unit scale. The number of
       leapfrog steps is ``ceil(trajectory_length / step_size)``, capped at
-      ``max_num_integration_steps``, so trajectories do not shorten as the
-      step size shrinks.
+      ``max_num_integration_steps``. Trajectories therefore keep their length
+      as the step size shrinks, until the cap is reached.
 
     Cross-fitting
     -------------
@@ -213,7 +224,7 @@ def hmc_mutation(
     particles. Diagonal metrics showed no measurable bias either way.
 
     The step size is still adapted from the whole population within a
-    mutation; that is a single shared scalar and its effect is negligible.
+    mutation. It is a single shared scalar, and its effect is negligible.
 
     Global move
     -----------
@@ -244,8 +255,11 @@ def hmc_mutation(
         )
 
     def estimate_metric(states, previous):
-        """One metric, or with ``cross_fit`` a pair: entry ``k`` is estimated
-        from half ``k`` of the particles and used to move the *other* half."""
+        """Return one metric, or a pair with ``cross_fit``.
+
+        Entry ``k`` of the pair is estimated from half ``k`` of the particles
+        and moves the *other* half.
+        """
         if not cross_fit:
             return estimate_one(states, previous)
         first, second = halves(states)

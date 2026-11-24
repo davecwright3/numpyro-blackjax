@@ -1,14 +1,16 @@
 """Blackjax's own adaptive tempered SMC on a compiled NumPyro model.
 
-A baseline built only from Blackjax pieces, as a Blackjax user would:
-``blackjax.smc.adaptive_tempered`` with fixed-length HMC whose diagonal
-inverse mass matrix is the particle variance
-(``smc.tuning.from_particles.inverse_mass_matrix_from_particles``) and whose
-step size follows the previous step's mean acceptance toward 0.8, with
-``ceil((pi/2) / step_size)`` integration steps (at most 64), as in
-``hmc_mutation``. Blackjax's step order is resample -> move at the old
-temperature -> reweight, so tuning uses the particles of the step before and
-the final particles are weighted; they are resampled once at the end.
+The baseline uses only Blackjax pieces, as a Blackjax user would write it:
+``blackjax.smc.adaptive_tempered`` with fixed-length HMC. The diagonal inverse
+mass matrix is the particle variance
+(``smc.tuning.from_particles.inverse_mass_matrix_from_particles``). After each
+step the step size moves by the gap between the step's mean acceptance and
+0.8. Each move has ``ceil((pi/2) / step_size)`` integration steps, at most 64,
+as in ``hmc_mutation``.
+
+Blackjax's step order is resample, move at the old temperature, then
+reweight. Tuning therefore uses the particles of the previous step, and the
+final particles are weighted, so the run resamples them once at the end.
 """
 
 import math

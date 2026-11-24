@@ -35,7 +35,7 @@ class _History(NamedTuple):
 
 
 def _compile(sampler, model_args, model_kwargs):
-    """The model, or the path from ``sampler.reference`` to it."""
+    """Compile the model, or the path from ``sampler.reference`` to it."""
     if sampler.reference is None:
         return compile_model(
             sampler.model,
@@ -56,13 +56,13 @@ def _compile(sampler, model_args, model_kwargs):
 class TemperedSMC:
     """Adaptive tempered sequential Monte Carlo for a NumPyro model.
 
-    Anneals a population of particles from the prior to the posterior and
-    returns equally weighted posterior samples together with an estimate of
-    the log evidence. Works in NumPyro's unconstrained space.
+    The sampler anneals a population of particles from the prior to the
+    posterior. It returns equally weighted posterior samples and an estimate
+    of the log evidence. It works in NumPyro's unconstrained space.
 
-    The model's latent ``sample`` sites are its prior; observed sites and
-    ``numpyro.factor`` sites are its likelihood (see
-    :func:`~numpyro_blackjax_samplers.compile_model`).
+    The model's latent ``sample`` sites are its prior. Observed sites and
+    ``numpyro.factor`` sites are its likelihood, except factor sites listed in
+    ``prior_factor_sites``. See :func:`~numpyro_blackjax_samplers.compile_model`.
 
     Parameters
     ----------
@@ -81,11 +81,11 @@ class TemperedSMC:
         ``"auto"`` (default), ``None``, or a
         :func:`~numpyro_blackjax_samplers.kernels.gmm_move`. The global move is
         an independence Metropolis-Hastings step with a Gaussian-mixture
-        proposal fitted to the particles; it moves particles between modes and
+        proposal fitted to the particles. It moves particles between modes and
         so corrects mode weights, which HMC and resampling cannot. ``"auto"``
         uses it over all sites when the model has at most 32 unconstrained
-        dimensions and leaves it off otherwise; for larger models pass
-        ``gmm_move(sites=[...])`` naming the few multimodal sites. Ignored if
+        dimensions and leaves it off otherwise. For larger models, pass
+        ``gmm_move(sites=[...])`` with the few multimodal sites. Ignored if
         ``mutation`` is given.
     mutation
         A fully configured :class:`~numpyro_blackjax_samplers.kernels.Mutation`,
@@ -94,10 +94,11 @@ class TemperedSMC:
         Target effective sample size of each reweighting, as a fraction of
         ``num_particles``. Closer to 1 means more, smaller temperature steps.
     max_steps
-        Upper bound on the number of temperature steps (sizes the history
-        buffers). A run that hits it is flagged and a warning is raised.
+        Upper bound on the number of temperature steps. It also sets the
+        length of the history buffers. A run that reaches it is flagged in
+        ``reached_max_steps``, and ``run`` warns.
     num_independent_runs
-        Number of independent replicate runs, executed together. Replicates
+        Number of independent replicate runs, vectorised together. Replicates
         give the run-to-run scatter of ``log_Z`` and of the posterior.
     batch_size
         If positive, evaluate particles in sequential batches of this size to
@@ -105,19 +106,20 @@ class TemperedSMC:
     prior_factor_sites
         Names of factor sites that belong to the prior, not the likelihood.
     reference
-        A NumPyro model to temper *from*: the run goes from the reference
+        A NumPyro model to temper *from*. The run goes from the reference
         posterior to the model's posterior, and ``log_Z`` estimates
         ``log(Z_model / Z_reference)``, a log Bayes factor. Both models must
-        have the same latent sites and supports (see
-        :func:`~numpyro_blackjax_samplers.model.compile_path`). Requires
+        have the same latent sites and supports. See
+        :func:`~numpyro_blackjax_samplers.model.compile_path`. Requires
         ``init``.
     reference_args, reference_kwargs
         Arguments for the reference model; default to the model's.
     init
-        Draws from the reference posterior to start from: a previous run's
-        result (one set per run if the replicate counts match, so replicates
-        stay independent) or a dict of unconstrained particles with leaves
-        ``(num_particles, ...)``.
+        Draws from the reference posterior to start from. Pass a previous
+        run's result, or a dict of unconstrained particles with leaves
+        ``(num_particles, ...)``. If the result has one particle set per run
+        and its run count matches, each run starts from its own set, so
+        replicates stay independent.
     """
 
     def __init__(
@@ -161,7 +163,7 @@ class TemperedSMC:
         self.init = init
 
     def run(self, rng_key: jax.Array, *model_args, **model_kwargs) -> TemperedSMCResult:
-        """Run the sampler. ``model_args`` / ``model_kwargs`` go to the model."""
+        """Run the sampler, passing ``model_args`` and ``model_kwargs`` to the model."""
         compiled = _compile(self, model_args, model_kwargs)
         num_runs, num_particles = self.num_independent_runs, self.num_particles
         max_steps, batch_size = self.max_steps, self.batch_size
@@ -242,7 +244,7 @@ class TemperedSMC:
         if bool(jnp.any(reached_max_steps)):
             warnings.warn(
                 f"{int(jnp.sum(reached_max_steps))} of {num_runs} run(s) stopped at "
-                f"max_steps={max_steps} before reaching lambda = 1; their samples "
+                f"max_steps={max_steps} before reaching lambda = 1. Their samples "
                 "and log_Z are not for the posterior. Increase max_steps or lower "
                 "target_ess.",
                 stacklevel=2,

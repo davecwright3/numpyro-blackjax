@@ -124,9 +124,11 @@ class PersistentSMCResult:
         Only the first ``num_rows`` rows of each run are used.
     log_weights
         Normalised log posterior weights of the stored particles, shape
-        ``(num_runs, num_rows_max, num_particles)``; ``-inf`` for unused rows.
+        ``(num_runs, num_rows_max, num_particles)``. Unused rows have ``-inf``.
     num_rows
-        Rows filled in each run: the initial prior batches plus one per step.
+        Rows filled in each run. These are the initial batches plus one row per
+        step. A run from the prior starts with ``floor(target_ess) + 1`` batches
+        of prior draws, a run from ``init`` with one.
     log_Z
         Log evidence estimate of each run (Eq. 16 of Karamanis et al. at
         ``lambda = 1``, over all stored particles).
@@ -200,8 +202,8 @@ class PersistentSMCResult:
 
         Each run's weighted ensemble is resampled (systematic resampling) to
         ``num_samples`` draws, by default ``num_particles``. ``run=None``
-        pools the runs. Repeated draws are exact copies; use
-        :meth:`weighted_samples` for estimators that take weights.
+        pools the runs. Repeated draws are exact copies. Use
+        :meth:`weighted_samples` for estimators that accept weights.
         """
         rng_key = jax.random.key(0) if rng_key is None else rng_key
         runs = range(self.num_runs) if run is None else [run]
@@ -215,16 +217,18 @@ class PersistentSMCResult:
     def resampled_positions(
         self, run: int, num_samples: int | None = None, rng_key: jax.Array | None = None
     ) -> Any:
-        """Equally weighted unconstrained positions of one run, by systematic
-        resampling of its weighted ensemble."""
+        """Equally weighted unconstrained positions of one run.
+
+        They come from systematic resampling of the run's weighted ensemble.
+        """
         from blackjax.smc.resampling import systematic
 
         num_samples = self.num_particles if num_samples is None else num_samples
         rng_key = jax.random.key(0) if rng_key is None else rng_key
         positions, log_weights = self._flat(run)
         idx = systematic(rng_key, jnp.exp(log_weights), num_samples)
-        # systematic resampling returns sorted indices; shuffle so the order
-        # carries no information about the stored rows
+        # Systematic resampling returns sorted indices. Shuffle them so the
+        # order of the draws does not depend on the stored rows.
         idx = jax.random.permutation(jax.random.fold_in(rng_key, 1), idx)
         return jax.tree.map(lambda x: x[idx], positions)
 
@@ -234,7 +238,7 @@ class MCMCResult:
     """Output of an ensemble MCMC sampler (:class:`~numpyro_blackjax_samplers.ChEES`,
     :class:`~numpyro_blackjax_samplers.MEADS`).
 
-    Per-draw arrays have shape ``(num_chains, num_samples)``; with thinning,
+    Per-draw arrays have shape ``(num_chains, num_samples)``. With thinning,
     one draw summarises ``thinning`` transitions.
 
     Attributes
@@ -288,10 +292,13 @@ class MCMCResult:
 
     @property
     def superchain_ids(self) -> np.ndarray | None:
-        """Superchain of each chain (chains of a superchain started at the same
-        point), for nested R-hat, e.g.
+        """Superchain index of each chain, or None without superchains.
+
+        The chains of a superchain start at the same point. Use the ids for
+        nested R-hat, for example
         ``arviz.rhat_nested(result.get_samples(group_by_chain=True),
-        superchain_ids=result.superchain_ids)``. None without superchains."""
+        superchain_ids=result.superchain_ids)``.
+        """
         if self.superchain_size is None:
             return None
         return np.arange(self.num_chains) // self.superchain_size
@@ -335,8 +342,9 @@ class MCMCResult:
 
 @dataclasses.dataclass(frozen=True)
 class EnsembleResult:
-    """Output of an ensemble sampler whose draws are its chains' final states
-    (:class:`~numpyro_blackjax_samplers.LAPS`).
+    """Output of an ensemble sampler that returns each chain's final state.
+
+    :class:`~numpyro_blackjax_samplers.LAPS` returns this result.
 
     Attributes
     ----------
@@ -365,14 +373,19 @@ class EnsembleResult:
         return jax.tree.leaves(self.positions)[0].shape[0]
 
     def get_samples(self) -> dict[str, jax.Array]:
-        """Draws in constrained space, including deterministic sites, with
-        leading axis ``num_chains``; can be passed to ``Predictive``."""
+        """Draws in constrained space, including deterministic sites.
+
+        Leaves have leading axis ``num_chains``. The dict can be passed to
+        ``Predictive``.
+        """
         return self._constrain(self.positions)
 
     def summary(self, sites=None, prob: float = 0.9) -> dict:
-        """Mean, standard deviation, median and central ``prob`` interval per
-        site. There is one draw per chain, so no r_hat or n_eff: convergence
-        is judged from ``diagnostics`` (and from agreement between runs)."""
+        """Mean, standard deviation, median and central ``prob`` interval per site.
+
+        There is one draw per chain, so the summary has no r_hat or n_eff.
+        Judge convergence from ``diagnostics`` and from agreement between runs.
+        """
         samples = self.get_samples()
         if sites is not None:
             samples = {k: samples[k] for k in sites}

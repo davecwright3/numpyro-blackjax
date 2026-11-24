@@ -45,36 +45,38 @@ class PersistentSMC:
     Like :class:`~numpyro_blackjax_samplers.TemperedSMC`, but every iteration
     resamples from the particles of *all* previous iterations, weighted by
     multiple importance sampling. This reuses past likelihood evaluations and
-    damps the resampling noise of mode weights and of ``log Z``. The output
+    reduces the resampling noise in mode weights and in ``log Z``. The output
     is a weighted ensemble larger than ``num_particles``.
 
     Parameters are as for ``TemperedSMC`` except:
 
     target_ess
         Target effective sample size of the persistent ensemble, as a multiple
-        of ``num_particles`` (it may exceed 1). It sets the temperature steps,
-        and after reaching ``lambda = 1`` the run continues at ``lambda = 1``
-        until the ensemble's ESS reaches it. Default 2, the ratio of
-        effective to active particles in pocoMC.
+        of ``num_particles``. It may exceed 1. Each temperature step is chosen
+        to reach this ESS. After reaching ``lambda = 1``, the run continues at
+        ``lambda = 1`` until the ensemble's ESS reaches ``target_ess``. Default
+        2, the ratio of effective to active particles in pocoMC.
     max_steps
         Upper bound on the number of iterations. It also sizes the particle
         buffer, ``(floor(target_ess) + 1 + max_steps, num_particles, dim)``
-        per run, so memory grows with it; a warning is raised above 2 GiB.
+        per run, so memory grows with it. ``run`` warns when the buffers of all
+        runs together exceed 2 GiB.
     reference
-        A NumPyro model to temper *from*: the run goes from the reference
+        A NumPyro model to temper *from*. The run goes from the reference
         posterior to the model's posterior, and ``log_Z`` estimates
         ``log(Z_model / Z_reference)``, a log Bayes factor. Both models must
-        have the same latent sites and supports (see
-        :func:`~numpyro_blackjax_samplers.model.compile_path`). Requires
-        ``init``. A run from ``init`` starts with one row and runs MCMC at
+        have the same latent sites and supports. See
+        :func:`~numpyro_blackjax_samplers.model.compile_path`. Requires
+        ``init``. A run from ``init`` starts with one row. It runs MCMC at
         ``lambda = 0`` until the ensemble reaches ``target_ess``.
     reference_args, reference_kwargs
         Arguments for the reference model; default to the model's.
     init
-        Draws from the reference posterior to start from: a previous run's
-        result (one set per run if the replicate counts match, so replicates
-        stay independent) or a dict of unconstrained particles with leaves
-        ``(num_particles, ...)``.
+        Draws from the reference posterior to start from. Pass a previous
+        run's result, or a dict of unconstrained particles with leaves
+        ``(num_particles, ...)``. If the result has one particle set per run
+        and its run count matches, each run starts from its own set, so
+        replicates stay independent.
     """
 
     def __init__(
@@ -118,7 +120,7 @@ class PersistentSMC:
         self.init = init
 
     def run(self, rng_key: jax.Array, *model_args, **model_kwargs) -> PersistentSMCResult:
-        """Run the sampler. ``model_args`` / ``model_kwargs`` go to the model."""
+        """Run the sampler, passing ``model_args`` and ``model_kwargs`` to the model."""
         compiled = _compile(self, model_args, model_kwargs)
         num_runs, num_particles = self.num_independent_runs, self.num_particles
         max_steps, batch_size, target_ess = self.max_steps, self.batch_size, self.target_ess
@@ -232,7 +234,7 @@ class PersistentSMC:
         if bool(jnp.any(reached_max_steps)):
             warnings.warn(
                 f"{int(jnp.sum(reached_max_steps))} of {num_runs} run(s) stopped at "
-                f"max_steps={max_steps} before reaching lambda = 1; their samples "
+                f"max_steps={max_steps} before reaching lambda = 1. Their samples "
                 "and log_Z are not for the posterior. Increase max_steps or lower "
                 "target_ess.",
                 stacklevel=2,

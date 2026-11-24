@@ -1,8 +1,8 @@
 """Gaussian mixtures fitted to a particle population by EM.
 
-Used as the proposal of the independence Metropolis-Hastings move in
-:func:`~numpyro_blackjax_samplers.kernels.gmm_move`. Everything runs inside
-``jit`` with a fixed number of iterations.
+The independence Metropolis-Hastings move of
+:func:`~numpyro_blackjax_samplers.kernels.gmm_move` uses them as its proposal.
+Every function runs inside ``jit``, and EM runs a fixed number of iterations.
 """
 
 from __future__ import annotations
@@ -34,7 +34,10 @@ def make_gmm(log_weights, means, cholesky) -> GMM:
 
 
 def _component_logpdf(x, gmm: GMM):
-    """(n, m) -> (n, K) Gaussian log densities."""
+    """Log density of each component at points ``x`` of shape ``(n, m)``.
+
+    Returns shape ``(n, K)``.
+    """
     m = x.shape[-1]
     diff = x[:, None, :] - gmm.means[None]  # (n, K, m)
     z = jnp.einsum("kij,nkj->nki", gmm.inverse_cholesky, diff)
@@ -98,9 +101,10 @@ def fit_gmm(
 ) -> GMM:
     """Maximum-likelihood mixture of ``num_components`` Gaussians by EM.
 
-    Initialised by k-means++. Each covariance gets ``regularization`` times
-    the population variance added to its diagonal; a component that loses
-    (almost) all its particles is reset to the population mean and covariance.
+    EM starts from a k-means++ initialisation. Each covariance gets
+    ``regularization`` times the population variance added to its diagonal. A
+    component whose total responsibility falls below one particle is reset to
+    the population mean and covariance.
 
     Parameters
     ----------

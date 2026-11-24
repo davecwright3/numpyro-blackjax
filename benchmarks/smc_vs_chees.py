@@ -1,24 +1,30 @@
 """PersistentSMC against ChEES on the targets of mcmc_vs_nuts.py.
 
-The two samplers produce different kinds of output (a weighted ensemble vs
-correlated chains), so their own ESS estimates are not comparable. Instead
-each is run R times with independent seeds and, per scalar parameter, the
-spread of its posterior-mean estimates across runs gives an effective sample
-size by replication,
+PersistentSMC returns a weighted ensemble and ChEES returns correlated chains,
+so the ESS estimates of the two samplers are not comparable. Instead the
+script runs each sampler R times with independent seeds. For each scalar
+parameter, the spread of the posterior-mean estimates across runs gives an
+effective sample size by replication,
 
     ESS_rep = sd_ref^2 / var_runs(mean estimate),
 
-where sd_ref is the posterior sd from a long NUTS reference. The table reports
-the minimum and median of ESS_rep over parameters, total gradients per run
-(ChEES warmup and PersistentSMC's whole tempering schedule included), wall
-time per run (compilation included; every run recompiles), the bias of the
-run-averaged mean (in units of the reference sd, to compare with its standard
-error 1/sqrt(R * ESS_rep)), the worst run-averaged relative error of the
-posterior sd, and PersistentSMC's log-evidence spread.
+where sd_ref is the posterior sd from a long NUTS reference. The table
+reports:
+
+- the minimum and median of ESS_rep over parameters;
+- total gradients per run, including ChEES warmup and the whole
+  PersistentSMC tempering schedule;
+- the median wall time per run, compilation included, since every run
+  recompiles;
+- the largest bias of the run-averaged mean, divided by its standard error
+  sd_ref / sqrt(R * ESS_rep) combined with the error of the NUTS reference;
+- the worst relative error of the run-averaged posterior sd;
+- the log-evidence spread of PersistentSMC.
 
 PersistentSMC gradients are counted as particles x MCMC sweeps x leapfrog
-steps per step (the leapfrog count of a step's last sweep); likelihood-only
-evaluations for reweighting and the global move are not counted.
+steps per temperature, using the leapfrog count of the last sweep at each
+temperature. Likelihood-only evaluations for reweighting and for the global
+move are not counted.
 
     pixi run python benchmarks/smc_vs_chees.py --quick          # ~2 min
     pixi run python benchmarks/smc_vs_chees.py [--targets ...] [--runs 8]
@@ -45,7 +51,7 @@ jax.config.update("jax_enable_x64", True)
 
 
 def flat(samples):
-    """Constrained draws keyed by site -> (n, p) array of scalar parameters."""
+    """Flatten constrained draws keyed by site into an (n, p) array, sites sorted by name."""
     return np.concatenate(
         [np.asarray(v).reshape(v.shape[0], -1) for _, v in sorted(samples.items())], axis=1
     )
@@ -108,8 +114,12 @@ NUM_MCMC_STEPS = 5  # PersistentSMC's default
 
 
 def reference(model, name, path):
-    """Posterior mean and sd of every scalar parameter from NUTS 4 x 5000,
-    cached in an npz file (NUTS is sequential and slow on a GPU)."""
+    """Posterior mean and sd of every scalar parameter from 4 NUTS chains of 5000 draws.
+
+    The values are cached in the npz file at ``path``, because NUTS runs its
+    chains one after another and is slow on a GPU. Also sets ``SITES`` to the
+    model's sites.
+    """
     import os
 
     cache = dict(np.load(path)) if path and os.path.exists(path) else {}
@@ -133,7 +143,7 @@ def main():
     p.add_argument("--particles", type=int, default=4096)
     p.add_argument("--samplers", nargs="*", default=["chees", "smc"], choices=["chees", "smc"])
     p.add_argument("--ref", default=None,
-                   help="npz cache of NUTS reference means/sds; computed and saved if missing")
+                   help="npz cache of NUTS reference means and sds, computed and saved if missing")
     p.add_argument("--quick", action="store_true",
                    help="eight schools + 24-D hierarchical, 4 runs, 32 chains x 500/500, 1024 particles (~2 min)")
     a = p.parse_args()

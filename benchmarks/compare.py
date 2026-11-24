@@ -1,7 +1,8 @@
-"""TemperedSMC vs PersistentSMC vs Blackjax adaptive_tempered_smc on mixtures.
+"""TemperedSMC, PersistentSMC and Blackjax's adaptive tempered SMC on mixtures.
 
-Same targets, particles, seeds and MCMC sweeps per temperature; errors are
-reported together with gradient evaluations per particle.
+All samplers get the same targets, particles, seeds and MCMC sweeps per
+temperature. Each row reports the errors with the gradient evaluations per
+particle.
 """
 
 import argparse

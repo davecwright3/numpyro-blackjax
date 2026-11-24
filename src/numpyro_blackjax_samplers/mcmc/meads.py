@@ -26,15 +26,16 @@ class MEADS:
     """MEADS (Hoffman & Sountsov 2022) on a NumPyro model.
 
     Generalized HMC: one leapfrog step per transition, with partially
-    refreshed (persistent) momentum and a non-reversible slice acceptance.
-    Step size, damping and a diagonal metric are set from the ensemble by
-    cross-fold heuristics, without dual averaging. Every chain does the same
-    work per transition, so vectorising the chains wastes nothing. Sampling
-    then continues with the parameters averaged over folds and fixed. Wraps
-    :func:`blackjax.meads_adaptation` and :func:`blackjax.ghmc`.
+    refreshed, persistent momentum and a non-reversible slice acceptance.
+    Cross-fold heuristics set the step size, damping and a diagonal metric
+    from the ensemble, without dual averaging. Every chain does the same work
+    per transition, so vectorising the chains wastes nothing. Sampling then
+    continues with the parameters averaged over folds and fixed. The class
+    wraps :func:`blackjax.meads_adaptation` and :func:`blackjax.ghmc`.
 
-    Successive transitions are strongly correlated (one leapfrog step each);
-    use ``thinning`` to keep fewer, less correlated draws.
+    Each transition is one leapfrog step, so successive transitions are
+    strongly correlated. Use ``thinning`` to keep fewer, less correlated
+    draws.
 
     Parameters
     ----------
@@ -45,38 +46,50 @@ class MEADS:
     num_warmup, num_samples, thinning
         As for :class:`~numpyro_blackjax_samplers.ChEES`.
     num_folds
-        Folds of the cross-fold adaptation (the paper's 4).
+        Folds of the cross-fold adaptation. The paper uses 4.
     step_size_multiplier, damping_slowdown
-        The heuristics' constants (paper defaults 0.5 and 1).
+        Constants of the heuristics. The paper's defaults are 0.5 and 1.
     low_rank_rank
-        If given, a low-rank-plus-diagonal momentum metric of this rank,
-        estimated from all chains over the last ``low_rank_window_fraction``
-        of warmup (Blackjax's MEADS-LRD extension). ``None``: diagonal.
+        Rank of a low-rank-plus-diagonal momentum metric, Blackjax's MEADS-LRD
+        extension. The metric is estimated from all chains over the last
+        ``low_rank_window_fraction`` of warmup. ``None`` gives a diagonal
+        metric.
     low_rank_window_fraction
         See ``low_rank_rank``.
     init
-        Where the chains start. ``"uniform"`` (default): uniform in ``(-2, 2)``
-        in unconstrained space, NumPyro's default for NUTS; spread out enough
-        for ``r_hat`` to mean something, without the far tails of a broad
-        prior. ``"prior"``: prior draws (more dispersed; MEADS's step-size
-        heuristic can collapse when the prior is much wider than the
-        posterior). ``"pathfinder"``: draws from Pathfinder runs (Zhang et al.
-        2022) started uniformly as above, one path per superchain or up to 8
-        paths. Its Gaussian sits near the posterior mode: good when the mode is
-        in the bulk (fixed stuck chains on a 24-D hierarchical model), bad when
-        it is not (a 4298-D PTA noise model, whose mode is hundreds of
-        posterior sds out in some red-noise parameters: ChEES collapsed). Or
-        draws from a previous result
-        (SMC or MCMC) or a dict of unconstrained positions with leaves
-        ``(n, ...)``.
+        Where the chains start. ``"uniform"`` (default) draws uniformly in
+        ``(-2, 2)`` in unconstrained space, NumPyro's default for NUTS. The
+        points are spread out enough for ``r_hat`` to mean something, without
+        the far tails of a broad prior.
+
+        Other choices:
+
+        - ``"prior"``: prior draws. They are more dispersed. MEADS's step-size
+          heuristic can collapse when the prior is much wider than the
+          posterior.
+        - ``"pathfinder"``: draws from Pathfinder runs (Zhang et al. 2022)
+          started uniformly, one path per superchain or up to 8 paths. The
+          Pathfinder Gaussian sits near the posterior mode. It fixed stuck
+          chains on a 24-D hierarchical model, whose mode is in the bulk. On
+          a 4298-D PTA noise model the mode is hundreds of posterior sds out
+          in some red-noise parameters, and ChEES collapsed.
+        - ``"advi"``: fits NumPyro's ``AutoDiagonalNormal`` guide by SVI and
+          draws the starting points from it. The ELBO keeps the guide near
+          the bulk of the posterior, not at the mode. The draws are less
+          dispersed than the posterior, so ``r_hat`` is a weaker check. Any
+          NumPyro autoguide class or instance, such as
+          ``AutoLowRankMultivariateNormal``, is fitted the same way. This is
+          the ChEES default.
+        - draws from a previous SMC or MCMC result, or a dict of
+          unconstrained positions with leaves ``(n, ...)``.
     superchains
-        Start the chains in this many groups ("superchains"): chains
-        ``k*M .. (k+1)*M - 1`` (M = num_chains // superchains) share starting
-        point k, drawn as ``init`` says. This is the layout nested R-hat
-        (Margossian et al. 2024) needs to judge convergence from many short
-        chains; pass ``result.superchain_ids`` to ``arviz.rhat_nested``
-        (ArviZ needs at least 4 draws per chain). Default None: every chain
-        starts at its own point.
+        Number of superchains, groups of chains that share a starting point.
+        With M = num_chains // superchains, chains ``k*M .. (k+1)*M - 1``
+        start at point k, drawn as ``init`` sets. Nested R-hat (Margossian et
+        al. 2024) needs this layout to judge convergence from many short
+        chains. Pass ``result.superchain_ids`` to ``arviz.rhat_nested``,
+        which needs at least 4 draws per chain. The default, None, starts
+        every chain at its own point.
     prior_factor_sites
         Factor sites that belong to the prior (see :func:`compile_model`).
     """

@@ -16,7 +16,7 @@ from numpyro_blackjax_samplers.results import (
 
 
 def _pools(init: Any, rng_key: jax.Array) -> list:
-    """Equally weighted unconstrained particle sets, one per source run."""
+    """Return equally weighted unconstrained particle sets, one per source run."""
     if isinstance(init, TemperedSMCResult):
         return [jax.tree.map(lambda x: x[r], init.particles) for r in range(init.num_runs)]
     if isinstance(init, PersistentSMCResult):
@@ -39,7 +39,9 @@ def _pools(init: Any, rng_key: jax.Array) -> list:
 
 
 def initial_particles(init: Any, rng_key: jax.Array, num_runs: int, num_particles: int):
-    """Leaves ``(num_runs, num_particles, ...)``.
+    """Return starting particles for every run.
+
+    The leaves have shape ``(num_runs, num_particles, ...)``.
 
     If ``init`` has one set of particles per run, run ``r`` starts from set
     ``r``, which keeps replicate runs independent. Otherwise all sets are
