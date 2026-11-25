@@ -11,7 +11,7 @@ import numpyro.distributions as dist
 import pytest
 from mixtures import Mixture
 
-from numpyro_blackjax_samplers import TemperedSMC, gmm_move, hmc_mutation
+from numpyro_blackjax_samplers import IndependenceProposal, TemperedSMC, gmm_move, hmc_mutation
 
 NUM_RUNS = 12
 NUM_PARTICLES = 1000
@@ -87,6 +87,48 @@ def test_global_move_restricted_to_one_site():
     post_var = 1.0 / (1.0 + 4.0)
     np.testing.assert_allclose(b.mean(0), 4.0 * post_var * np.array([1.0, -1.0, 0.5]), atol=0.02)
     np.testing.assert_allclose(b.var(0), post_var, rtol=0.05)
+
+
+def narrow_mode_proposal(mixture, scale=2.0):
+    """A Gaussian around the narrow mode (mode 0), ``scale`` times its width."""
+    import jax.numpy as jnp
+
+    mean = jnp.asarray(mixture.posterior_means[0])
+    sd = scale * float(mixture.posterior_sds[0])
+    return IndependenceProposal(
+        sample=lambda key: {"x": mean + sd * jax.random.normal(key, mean.shape, mean.dtype)},
+        log_prob=lambda p: jnp.sum(dist.Normal(mean, sd).log_prob(p["x"])),
+    )
+
+
+def test_user_proposal_finds_a_mode_no_particle_reaches():
+    """10-D, equal weights, widths 0.2 vs 0.6: without help every run loses the
+    narrow mode (log Z off by log 2). A user proposal near it brings it back."""
+    mixture = Mixture.make(10, [0.5, 0.5], sigmas=[0.2, 0.6])
+    move = gmm_move(proposal=narrow_mode_proposal(mixture), proposal_weight=0.5)
+    result = TemperedSMC(
+        mixture.model,
+        num_particles=NUM_PARTICLES,
+        num_independent_runs=NUM_RUNS,
+        mutation=hmc_mutation(global_move=move),
+    ).run(jax.random.key(2))
+    w_err, lz_err = errors(mixture, result)
+    assert abs(w_err.mean()) < 0.05, w_err
+    assert abs(lz_err.mean()) < 0.1, lz_err
+
+
+def test_user_proposal_alone_and_validation():
+    mixture = Mixture.make(2, [0.8, 0.2], sigmas=[0.2, 0.4])
+    move = gmm_move(proposal=narrow_mode_proposal(mixture, scale=20.0), proposal_weight=1.0)
+    result = TemperedSMC(
+        mixture.model, num_particles=NUM_PARTICLES, num_independent_runs=4,
+        mutation=hmc_mutation(global_move=move),
+    ).run(jax.random.key(3))
+    w_err, lz_err = errors(mixture, result)
+    assert np.all(np.abs(w_err) < 0.06), w_err
+    assert np.all(np.abs(lz_err) < 0.1), lz_err
+    with pytest.raises(ValueError, match="proposal_weight"):
+        gmm_move(proposal=narrow_mode_proposal(mixture), proposal_weight=0.0)
 
 
 def test_auto_global_move_off_in_high_dimension():

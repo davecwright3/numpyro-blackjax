@@ -16,6 +16,7 @@ import blackjax
 import jax
 import jax.numpy as jnp
 from jax.flatten_util import ravel_pytree
+from jax.scipy.special import logsumexp
 
 from numpyro_blackjax_samplers.geometry import (
     all_finite,
@@ -27,6 +28,7 @@ from numpyro_blackjax_samplers.gmm import fit_gmm, gmm_logpdf, gmm_sample, scale
 __all__ = [
     "GlobalMove",
     "HMCParams",
+    "IndependenceProposal",
     "Mutation",
     "MutationInfo",
     "gmm_move",
@@ -85,6 +87,23 @@ def _ravel_particles(tree) -> jax.Array:
     return jax.vmap(lambda x: ravel_pytree(x)[0])(tree)
 
 
+class IndependenceProposal(NamedTuple):
+    """A user-supplied proposal for the global move, fixed during a run.
+
+    Both functions work on one particle's values of the move's sites, in
+    unconstrained space, as a dict keyed by site with the sites' shapes.
+
+    sample
+        ``rng_key -> dict``. One draw.
+    log_prob
+        ``dict -> scalar``. Its normalised log density. It must be positive
+        wherever the target is, unless the fitted mixture covers the rest.
+    """
+
+    sample: Callable[[jax.Array], dict]
+    log_prob: Callable[[dict], jax.Array]
+
+
 class GlobalMove(NamedTuple):
     """Configuration of the independence Metropolis-Hastings move.
 
@@ -97,6 +116,8 @@ class GlobalMove(NamedTuple):
     covariance: str
     covariance_scale: float
     weight_floor: float
+    proposal: IndependenceProposal | None = None
+    proposal_weight: float = 0.0
 
 
 def gmm_move(
@@ -107,6 +128,8 @@ def gmm_move(
     covariance: str = "full",
     covariance_scale: float = 1.0,
     weight_floor: float = 0.1,
+    proposal: IndependenceProposal | None = None,
+    proposal_weight: float = 0.5,
 ) -> GlobalMove:
     r"""An independence Metropolis-Hastings move on a subset of sites.
 
@@ -145,9 +168,24 @@ def gmm_move(
         ``(1 - weight_floor) * fitted + weight_floor / num_components``. Every
         component therefore has weight at least ``weight_floor /
         num_components``, and a mode with few particles is still proposed.
+    proposal
+        An :class:`IndependenceProposal` over ``sites`` that does not come
+        from the particles, for example one built from a search of the data.
+        The move then proposes from the mixture
+        :math:`(1 - w)\,q_\text{fitted} + w\,q_\text{user}`, with
+        :math:`w` = ``proposal_weight``. The fitted mixture can only
+        propose where particles already are. A user proposal can put particles
+        in a mode that none has reached, which nothing else in the sampler
+        can do. The move stays exact for any proposal: a poor one is rejected,
+        and costs one log-density evaluation per particle and sweep.
+    proposal_weight
+        :math:`w` above, in ``(0, 1]``. With 1 the mixture is not fitted.
+        Ignored without ``proposal``.
     """
     if not 0.0 <= weight_floor <= 1.0:
         raise ValueError("weight_floor must be in [0, 1].")
+    if proposal is not None and not 0.0 < proposal_weight <= 1.0:
+        raise ValueError("proposal_weight must be in (0, 1].")
     return GlobalMove(
         None if sites is None else tuple(sites),
         num_components,
@@ -155,6 +193,8 @@ def gmm_move(
         covariance,
         covariance_scale,
         weight_floor,
+        proposal,
+        float(proposal_weight) if proposal is not None else 0.0,
     )
 
 
@@ -290,6 +330,8 @@ def hmc_mutation(
         )
 
     def fit_proposals(rng_key, positions):
+        if global_move.proposal_weight == 1.0:  # the user proposal alone
+            return (None, None) if cross_fit else None
         if not cross_fit:
             return fit_proposal(rng_key, positions)
         first, second = halves(positions)
@@ -297,17 +339,40 @@ def hmc_mutation(
         return fit_proposal(k1, first), fit_proposal(k2, second)
 
     def global_step(logdensity_fn, gmm, key, state):
-        sample_key, accept_key = jax.random.split(key)
+        sample_key, user_key, choice_key, accept_key = jax.random.split(key, 4)
         current, unravel = ravel_pytree(selected(state.position))
-        proposal = gmm_sample(sample_key, gmm).astype(current.dtype)
+        user = global_move.proposal
+        w = global_move.proposal_weight
+
+        def user_draw():
+            draw = ravel_pytree(user.sample(user_key))[0]
+            if draw.shape != current.shape:
+                raise ValueError(
+                    f"proposal.sample returned {draw.shape[0]} values for sites with "
+                    f"{current.shape[0]}; it must return a dict over the move's sites."
+                )
+            return draw.astype(current.dtype)
+
+        def log_q(x):
+            terms = []
+            if w < 1.0:
+                terms.append(jnp.log1p(-w) + gmm_logpdf(gmm, x))
+            if w > 0.0:
+                terms.append(math.log(w) + user.log_prob(unravel(x)).astype(x.dtype))
+            return logsumexp(jnp.stack(terms))
+
+        if w == 0.0:
+            proposal = gmm_sample(sample_key, gmm).astype(current.dtype)
+        elif w == 1.0:
+            proposal = user_draw()
+        else:
+            use_user = jax.random.uniform(choice_key) < w
+            proposal = jnp.where(
+                use_user, user_draw(), gmm_sample(sample_key, gmm).astype(current.dtype)
+            )
         position = dict(state.position) | unravel(proposal)
         new = blackjax.hmc.init(position, logdensity_fn)
-        log_ratio = (
-            new.logdensity
-            - state.logdensity
-            + gmm_logpdf(gmm, current)
-            - gmm_logpdf(gmm, proposal)
-        )
+        log_ratio = new.logdensity - state.logdensity + log_q(current) - log_q(proposal)
         log_u = jnp.log(jax.random.uniform(accept_key, dtype=log_ratio.dtype))
         accept = jnp.isfinite(log_ratio) & (log_u < log_ratio)
         state = jax.tree.map(lambda a, b: jnp.where(accept, a, b), new, state)
