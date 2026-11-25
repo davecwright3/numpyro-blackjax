@@ -3,6 +3,7 @@
 from numpyro_blackjax_samplers.kernels import gmm_move, hmc_mutation
 from numpyro_blackjax_samplers.mcmc import LAPS, MEADS, ChEES
 from numpyro_blackjax_samplers.model import CompiledModel, compile_model
+from numpyro_blackjax_samplers.nested import NestedSampling, NestedSamplingResult
 from numpyro_blackjax_samplers.results import (
     EnsembleResult,
     MCMCResult,
@@ -18,6 +19,8 @@ __all__ = [
     "EnsembleResult",
     "LAPS",
     "MCMCResult",
+    "NestedSampling",
+    "NestedSamplingResult",
     "PersistentSMC",
     "PersistentSMCResult",
     "TemperedSMC",

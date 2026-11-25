@@ -1,0 +1,41 @@
+NestedSampling on the multimodal targets, benchmarks/nested_sampling.py
+Local RTX 3060 Laptop GPU, 8 runs per target, 1000 live points, float64.
+Columns: mode-weight error of 2000 resampled draws (rms over runs, with the
+i.i.d. rms for comparison), log Z error (mean +- standard error, and the
+standard deviation between runs), mean reported log_Z_err.
+
+== Defaults: num_delete = num_live // 10, num_inner_steps = max(10, 5 * dim)
+python nested_sampling.py
+
+== 2d-equal: weights [0.5 0.5]
+  NS 1000 live, delete 100, 10 inner steps: w err -0.009 rms 0.025 (iid 0.011) | logZ err -0.009+-0.017 sd 0.048 | reported err 0.073 | likelihood evals/run 5.67e+05 | steps 102 | 5s/run
+== 2d-80/20: weights [0.8 0.2]
+  NS 1000 live, delete 100, 10 inner steps: w err +0.003 rms 0.022 (iid 0.009) | logZ err -0.007+-0.030 sd 0.086 | reported err 0.074 | likelihood evals/run 4.39e+05 | steps 106 | 5s/run
+== 10d-equal: weights [0.5 0.5]
+  NS 1000 live, delete 100, 50 inner steps: w err +0.017 rms 0.069 (iid 0.011) | logZ err -0.004+-0.056 sd 0.159 | reported err 0.163 | likelihood evals/run 6.83e+06 | steps 337 | 13s/run
+== 10d-80/20: weights [0.8 0.2]
+  NS 1000 live, delete 100, 50 inner steps: w err +0.000 rms 0.025 (iid 0.009) | logZ err +0.054+-0.069 sd 0.196 | reported err 0.163 | likelihood evals/run 6.7e+06 | steps 340 | 13s/run
+== 2d-widths: weights [0.5 0.5]
+  NS 1000 live, delete 100, 10 inner steps: w err -0.071 rms 0.097 (iid 0.011) | logZ err -0.048+-0.038 sd 0.108 | reported err 0.064 | likelihood evals/run 4.16e+05 | steps 102 | 3s/run
+== 10d-widths: weights [0.5 0.5]
+  NS 1000 live, delete 100, 50 inner steps: w err +0.030 rms 0.210 (iid 0.011) | logZ err +0.180+-0.142 sd 0.402 | reported err 0.155 | likelihood evals/run 6.56e+06 | steps 332 | 12s/run
+== 10d-widths-3x: weights [0.5 0.5]
+  NS 1000 live, delete 100, 50 inner steps: w err -0.378 rms 0.497 (iid 0.011) | logZ err -0.195+-0.485 sd 1.371 | reported err 0.131 | likelihood evals/run 4.92e+06 | steps 248 | 11s/run
+
+== Settings sweep on the 10d targets (num_inner_steps 20 is 2 * dim)
+
+delete  inner | 10d-equal          | 10d-80/20          | 10d-widths         | 10d-widths-3x
+              | w rms  logZ sd     | w rms  logZ sd     | w rms  logZ sd     | logZ err
+500     20    | 0.085  0.26        |   -      -         | 0.235  0.51        | -0.73
+100     20    | 0.094  0.15        | 0.062  0.12        | 0.264  0.40        | -0.58
+500     50    | 0.079  0.14        | 0.053  0.15        | 0.175  0.42        | -0.60
+100     50    | 0.069  0.16        | 0.025  0.20        | 0.210  0.40        | -0.20 (sd 1.37)
+2000 live, 200, 50 | 0.076  0.14   | 0.026  0.11        | 0.208  0.34        | -0.66
+
+Deleting a tenth of the live points per step and 5 * dim inner steps gave the
+best mode weights, so they are the defaults. More live points narrow the log Z
+scatter as 1/sqrt(num_live) but do not fix the mode weights of 10d-widths.
+Every setting loses the narrow mode of 10d-widths-3x, as TemperedSMC does.
+For comparison, TemperedSMC with the gmm global move gives a log Z sd of
+0.03 to 0.05 and i.i.d.-level mode weights on 10d-equal, 10d-80/20 and
+10d-widths (benchmarks/results/global_move.txt).

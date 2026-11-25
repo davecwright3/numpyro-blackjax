@@ -29,12 +29,16 @@ def _pools(init: Any, rng_key: jax.Array) -> list:
         return [jax.tree.map(lambda x: x.reshape((-1,) + x.shape[2:]), init.positions)]
     if isinstance(init, EnsembleResult):
         return [init.positions]
+    from numpyro_blackjax_samplers.nested import NestedSamplingResult
+
+    if isinstance(init, NestedSamplingResult):
+        return [init.resampled_positions(rng_key=rng_key)]
     if isinstance(init, dict):
         return [init]
     raise TypeError(
         "init must be a TemperedSMCResult, a PersistentSMCResult, an MCMCResult, "
-        "an EnsembleResult, or a dict of unconstrained positions keyed by site "
-        "with leaves (num_particles, ...)."
+        "an EnsembleResult, a NestedSamplingResult, or a dict of unconstrained "
+        "positions keyed by site with leaves (num_particles, ...)."
     )
 
 

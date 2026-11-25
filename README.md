@@ -23,6 +23,7 @@ Blackjax samplers for any NumPyro model. The package has two families:
   - [Options](#options)
   - [Bayes factors by tempering between models](#bayes-factors-by-tempering-between-models)
   - [Known limitations](#known-limitations)
+- [Nested sampling](#nested-sampling)
 - [Repository layout](#repository-layout)
 
 ## Install
@@ -83,6 +84,7 @@ The model's latent `sample` sites are the prior. Observed sites and `numpyro.fac
 |---|---|
 | Posterior draws, many chains on a GPU or cheap gradients on a CPU | `ChEES` |
 | Evidence, Bayes factors, or posteriors where chains could get trapped between modes | `TemperedSMC` or `PersistentSMC` |
+| A second evidence estimate by a different method | `NestedSampling` |
 | Heavy likelihood on a CPU | NumPyro NUTS with parallel chains |
 
 On the benchmarks in `benchmarks/smc_vs_chees.py`, ChEES needed 1 to 20 times fewer gradients than PersistentSMC for the same accuracy, and it ran faster on both CPU and GPU.
@@ -238,6 +240,37 @@ Both models must have the same latent sites and supports. To use a site in only 
 - Tempering cannot keep a mode whose share of the tempered posterior becomes tiny at intermediate temperatures. For example, take two equally weighted modes in 10 dimensions, one 3 times wider than the other. Early in the path the narrow mode holds about $3^{-10}$ of the mass, and every run loses it. Neither the global move nor persistent sampling can recover a mode with no particles.
 - Agreement between independent runs cannot detect a mode that every run missed.
 
+## Nested sampling
+
+`NestedSampling` wraps Blackjax's nested slice sampler. It splits the prior and the likelihood as `TemperedSMC` does, and every prior must be proper.
+
+```python
+from numpyro_blackjax_samplers import NestedSampling
+
+result = NestedSampling(model, num_live=1000).run(jax.random.key(0), data)
+result.print_summary()
+result.log_Z, result.log_Z_err
+samples = result.get_samples(jax.random.key(1), 4000)     # resampled, constrained
+samples, log_w = result.get_weighted_samples()            # every point and its weight
+```
+
+A `NestedSamplingResult` can be the `init` of `ChEES`, `TemperedSMC` or `PersistentSMC`.
+
+<details>
+<summary>Accuracy against tempered SMC</summary>
+
+On the two-mode targets in `benchmarks/`, 8 runs each with 1000 live points and the default settings:
+
+| Target | log Z scatter between runs | reported `log_Z_err` | mode-weight rms error |
+|---|---|---|---|
+| 2d, equal modes | 0.05 | 0.07 | 0.03 |
+| 10d, equal modes | 0.16 | 0.16 | 0.07 |
+| 10d, 80/20 modes | 0.20 | 0.16 | 0.03 |
+| 10d, widths 0.2 and 0.3 | 0.40 | 0.16 | 0.21 |
+
+`TemperedSMC` with the global move has a log Z scatter of 0.03 to 0.05 on the same targets. Use nested sampling as a second, independent evidence estimate. Full results are in `benchmarks/results/nested_sampling.txt`.
+</details>
+
 ## Repository layout
 
 | Path | Contents |
@@ -246,6 +279,7 @@ Both models must have the same latent sites and supports. To use a site in only 
 | `src/numpyro_blackjax_samplers/geometry.py`, `kernels.py`, `gmm.py` | metrics, HMC mutation, global move |
 | `src/numpyro_blackjax_samplers/smc/` | tempered and persistent SMC |
 | `src/numpyro_blackjax_samplers/mcmc/` | ChEES, MEADS, LAPS |
+| `src/numpyro_blackjax_samplers/nested.py` | nested sampling |
 | `benchmarks/` | benchmark scripts; results in `benchmarks/results/` |
 | `examples/cw_discovery.py` | continuous-wave search on a pulsar timing array with Discovery (`pixi run -e examples`) |
 | `tempered_smc_numpyro_plan_v2.md` | design decisions and status |
