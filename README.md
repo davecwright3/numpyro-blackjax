@@ -18,6 +18,7 @@ Blackjax samplers for any NumPyro model. The package has two families:
   - [How the warmup works](#how-the-warmup-works)
   - [Hardware and number of chains](#hardware-and-number-of-chains)
   - [Heavy likelihoods and compile time](#heavy-likelihoods-and-compile-time)
+- [Adjusted MCLMC](#adjusted-mclmc)
 - [MEADS and LAPS](#meads-and-laps)
 - [Tempered SMC](#tempered-smc)
   - [Options](#options)
@@ -82,7 +83,7 @@ The model's latent `sample` sites are the prior. Observed sites and `numpyro.fac
 
 | Need | Sampler |
 |---|---|
-| Posterior draws, many chains on a GPU or cheap gradients on a CPU | `ChEES` |
+| Posterior draws, many chains on a GPU or cheap gradients on a CPU | `ChEES`, or `AdjustedMCLMC` when gradients dominate the cost |
 | Evidence, Bayes factors, or posteriors where chains could get trapped between modes | `TemperedSMC` or `PersistentSMC` |
 | A second evidence estimate by a different method | `NestedSampling` |
 | Heavy likelihood on a CPU | NumPyro NUTS with parallel chains |
@@ -193,6 +194,34 @@ export JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS=0.5
 This cut a tiny run from 617 s to 191 s. Turning off GEMM autotuning with `XLA_FLAGS=--xla_gpu_autotune_level=0` brought the same run to 325 s, and the sampler ran no slower on this model. Run with `JAX_LOG_COMPILES=1` to see what compiles.
 </details>
 
+## Adjusted MCLMC
+
+`AdjustedMCLMC` runs Metropolis-adjusted microcanonical HMC (Robnik et al. 2025) on many chains, with Blackjax's `adjusted_mclmc_dynamic` kernel. The warmup tunes the ensemble together, as ChEES does:
+
+- all chains share one step size and one diagonal metric;
+- dual averaging targets the acceptance rate averaged over chains;
+- Stan-style windows re-estimate the metric from the draws of every chain;
+- a pilot run sets the trajectory length from the autocorrelation over all chains, by Blackjax's rule, and the step size is adapted again.
+
+It returns an `MCMCResult`, like ChEES. It needs at least two latent dimensions.
+
+<details>
+<summary>Results against ChEES</summary>
+
+Gradients per effective sample in the sampling phase, 64 chains, 1000 warmup and 1000 sampling steps, one seed, laptop GPU (`benchmarks/results/adjusted_mclmc_gpu.txt`):
+
+| Target | AdjustedMCLMC | ChEES |
+|---|---|---|
+| 5-d correlated Gaussian | 5.5 | 8.1 |
+| eight schools, non-centred | 4.5 | 8.2 |
+| logistic regression, 25-d | 5.3 | 7.6 |
+| hierarchical regression, 204-d | 25.5 | 47 |
+
+Per second, AdjustedMCLMC was 7 times slower than ChEES on the 5-d Gaussian, 3 times slower on eight schools, and as fast or faster on the other two. Each chain draws its own number of integration steps, and vectorised chains wait for the longest one.
+
+Without the trajectory-length pilot (`tune_trajectory=False`, 2 integration steps on average) the hierarchical model needed 72 gradients per effective sample. The Fisher metric (`metric="fisher_diag"`) halved that, but was no better than the variance metric once the pilot set the trajectory length.
+</details>
+
 ## MEADS and LAPS
 
 `MEADS` is generalized HMC with ensemble heuristics for the step size, damping and metric. It did worse than ChEES on the benchmarks.
@@ -278,7 +307,7 @@ On the two-mode targets in `benchmarks/`, 8 runs each with 1000 live points and 
 | `src/numpyro_blackjax_samplers/model.py` | prior and likelihood split, reference paths |
 | `src/numpyro_blackjax_samplers/geometry.py`, `kernels.py`, `gmm.py` | metrics, HMC mutation, global move |
 | `src/numpyro_blackjax_samplers/smc/` | tempered and persistent SMC |
-| `src/numpyro_blackjax_samplers/mcmc/` | ChEES, MEADS, LAPS |
+| `src/numpyro_blackjax_samplers/mcmc/` | ChEES, AdjustedMCLMC, MEADS, LAPS |
 | `src/numpyro_blackjax_samplers/nested.py` | nested sampling |
 | `benchmarks/` | benchmark scripts; results in `benchmarks/results/` |
 | `examples/cw_discovery.py` | continuous-wave search on a pulsar timing array with Discovery (`pixi run -e examples`) |

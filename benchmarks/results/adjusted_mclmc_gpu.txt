@@ -1,0 +1,34 @@
+AdjustedMCLMC on the mcmc_vs_nuts.py targets, local RTX 3060 Laptop GPU, float64.
+64 chains, 1000 warmup, 1000 samples, seed 0. grads/ESS counts sampling-phase
+gradients per effective sample of the worst parameter. Seconds include compilation.
+
+== Metric and trajectory-length tuning (scratch script; same targets)
+
+gaussian-5d-corr       fisher_diag   tune True : ESS  23992 grads/ESS    7.1 acc 0.81 step 2.32 avg 2.7 warmup grads 2070 87s
+gaussian-5d-corr       fisher_diag   tune False: ESS  13277 grads/ESS    9.6 acc 0.84 step 2.21 avg 2.0 warmup grads 2003 44s
+gaussian-5d-corr       variance_diag tune True : ESS  44544 grads/ESS    5.5 acc 0.82 step 1.5 avg 3.8 warmup grads 2182 126s
+gaussian-5d-corr       variance_diag tune False: ESS  13352 grads/ESS    9.6 acc 0.85 step 1.45 avg 2.0 warmup grads 2003 46s
+eight-schools-nc       fisher_diag   tune True : ESS  21104 grads/ESS    4.5 acc 0.64 step 5.55 avg 1.5 warmup grads 1951 24s
+eight-schools-nc       fisher_diag   tune False: ESS  24343 grads/ESS    5.2 acc 0.67 step 4.8 avg 2.0 warmup grads 2003 10s
+eight-schools-nc       variance_diag tune True : ESS  21722 grads/ESS    4.5 acc 0.64 step 4.47 avg 1.5 warmup grads 1958 19s
+eight-schools-nc       variance_diag tune False: ESS  22096 grads/ESS    5.8 acc 0.66 step 4.01 avg 2.0 warmup grads 2003 11s
+logistic-25d           fisher_diag   tune True : ESS  19313 grads/ESS    5.6 acc 0.86 step 5.44 avg 1.7 warmup grads 1973 31s
+logistic-25d           fisher_diag   tune False: ESS  22155 grads/ESS    5.8 acc 0.93 step 4.7 avg 2.0 warmup grads 2003 21s
+logistic-25d           variance_diag tune True : ESS  21019 grads/ESS    5.3 acc 0.84 step 4.84 avg 1.7 warmup grads 1977 15s
+logistic-25d           variance_diag tune False: ESS  23875 grads/ESS    5.4 acc 0.93 step 4.05 avg 2.0 warmup grads 2003 11s
+hier-regression-204d   fisher_diag   tune True : ESS   3963 grads/ESS   33.5 acc 0.81 step 14.3 avg 2.1 warmup grads 2011 20s
+hier-regression-204d   fisher_diag   tune False: ESS   3528 grads/ESS   36.2 acc 0.85 step 13.6 avg 2.0 warmup grads 2003 16s
+hier-regression-204d   variance_diag tune True : ESS  16163 grads/ESS   25.5 acc 0.92 step 7.38 avg 6.4 warmup grads 2442 26s
+hier-regression-204d   variance_diag tune False: ESS   1762 grads/ESS   72.5 acc 0.89 step 8.13 avg 2.0 warmup grads 2003 14s
+
+== Fixed mean number of integration steps (avg), variance metric, no pilot
+
+logistic-25d avg 2: grads/ESS 5.3; avg 4: 3.9; avg 8: 9.6
+hier-regression-204d avg 2: grads/ESS 71.2; avg 4: 40.3; avg 8: 21.1
+
+== ChEES on the same targets (python benchmarks/mcmc_vs_nuts.py --amclmc --seeds 1)
+
+gaussian-5d-corr       ChEES x64     31493        8.1     12.8     2452          0.023  acc 0.85, div 0, L 7.0
+eight-schools-nc       ChEES x64     31584        8.2      8.3     3803          0.029  acc 0.96, div 0, L 7.1
+logistic-25d           ChEES x64     27041        7.6     25.6     1055          0.040  acc 0.79, div 0, L 5.4
+hier-regression-204d   ChEES x64     12298       47.2     19.8      620          0.068  acc 0.80, div 0, L 17.2

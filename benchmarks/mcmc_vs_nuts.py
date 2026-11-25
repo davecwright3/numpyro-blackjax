@@ -1,4 +1,4 @@
-"""ChEES, and optionally MEADS and LAPS, against NumPyro NUTS on four posteriors.
+"""ChEES, and optionally MEADS, AdjustedMCLMC and LAPS, against NumPyro NUTS on four posteriors.
 
 Each row reports, per sampler, target and seed:
 
@@ -29,7 +29,7 @@ import numpyro.distributions as dist
 from numpyro.diagnostics import effective_sample_size
 from numpyro.infer import MCMC, NUTS
 
-from numpyro_blackjax_samplers import LAPS, MEADS, ChEES
+from numpyro_blackjax_samplers import LAPS, MEADS, AdjustedMCLMC, ChEES
 
 jax.config.update("jax_enable_x64", True)
 
@@ -139,6 +139,7 @@ def main():
     p.add_argument("--targets", nargs="*", default=list(TARGETS))
     p.add_argument("--chees-chains", type=int, default=64)
     p.add_argument("--meads", action="store_true", help="also run MEADS")
+    p.add_argument("--amclmc", action="store_true", help="also run AdjustedMCLMC")
     p.add_argument("--laps", action="store_true", help="also run LAPS")
     p.add_argument("--laps-chains", type=int, default=512)
     p.add_argument("--seeds", type=int, default=2)
@@ -162,6 +163,9 @@ def main():
             if a.meads:
                 samplers[f"MEADS x{a.chees_chains}"] = lambda m: MEADS(
                     m, num_chains=a.chees_chains, num_warmup=1000, num_samples=500, thinning=8)
+            if a.amclmc:
+                samplers[f"AMCLMC x{a.chees_chains}"] = lambda m: AdjustedMCLMC(
+                    m, num_chains=a.chees_chains, num_warmup=1000, num_samples=1000)
             for label, sampler in samplers.items():
                 samples, g, s, result = run_ours(sampler, model, key)
                 ess = min_ess({k: samples[k] for k in sites})

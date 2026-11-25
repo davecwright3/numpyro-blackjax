@@ -8,7 +8,7 @@ import numpyro.distributions as dist
 import pytest
 from numpyro.infer import Predictive
 
-from numpyro_blackjax_samplers import MEADS, ChEES, MCMCResult, TemperedSMC
+from numpyro_blackjax_samplers import MEADS, AdjustedMCLMC, ChEES, MCMCResult, TemperedSMC
 
 SCALES = jnp.array([0.05, 0.3, 1.0, 3.0, 10.0])
 CORR = 0.9
@@ -46,6 +46,9 @@ SAMPLERS = {
     "meads": lambda model, **kw: MEADS(
         model, num_chains=64, num_warmup=1000, num_samples=250, thinning=8, **kw
     ),
+    "amclmc": lambda model, **kw: AdjustedMCLMC(
+        model, num_chains=64, num_warmup=1000, num_samples=500, **kw
+    ),
 }
 
 
@@ -74,7 +77,7 @@ def test_correlated_gaussian(name):
     assert int(result.num_divergent) == 0
 
 
-@pytest.mark.parametrize("name", SAMPLERS)
+@pytest.mark.parametrize("name", [s for s in SAMPLERS if s != "amclmc"])
 def test_constrained_conjugate(name):
     result = SAMPLERS[name](gamma_poisson).run(jax.random.key(1), Y)
     shape, rate = 2.0 + Y.sum(), 1.0 + len(Y)
@@ -148,3 +151,10 @@ def test_validation():
     # the default start needs no prior draws
     result = ChEES(improper, num_chains=4, num_warmup=10, num_samples=5).run(jax.random.key(0))
     assert result.positions["x"].shape == (4, 5)
+
+
+def test_adjusted_mclmc_rejects_one_dimension():
+    with pytest.raises(ValueError, match="at least 2"):
+        AdjustedMCLMC(gamma_poisson, num_chains=8, num_warmup=50, num_samples=10).run(
+            jax.random.key(0), Y
+        )
