@@ -37,7 +37,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/python_abi-3.13-9_cp313.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
       - pypi: ./
-      - pypi: git+https://github.com/blackjax-devs/blackjax?branch=main#58dcc8bc7b5db39b26de5c19ff564d7c498087ca
+      - pypi: git+https://github.com/blackjax-devs/blackjax?rev=58dcc8bc7b5db39b26de5c19ff564d7c498087ca#58dcc8bc7b5db39b26de5c19ff564d7c498087ca
       - pypi: https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/23/93/4e45e37f26c820216704b36b8e67cc55c490a7abd287a78a26a2c0e21386/lazy_loader-0.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/23/cd/066e86230ae37ed0be70aae89aabf03ca8d9f39c8aea0dec8029455b5540/opt_einsum-3.4.0-py3-none-any.whl
@@ -179,7 +179,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/python_abi-3.13-9_cp313.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
       - pypi: ./
-      - pypi: git+https://github.com/blackjax-devs/blackjax?branch=main#58dcc8bc7b5db39b26de5c19ff564d7c498087ca
+      - pypi: git+https://github.com/blackjax-devs/blackjax?rev=58dcc8bc7b5db39b26de5c19ff564d7c498087ca#58dcc8bc7b5db39b26de5c19ff564d7c498087ca
       - pypi: https://files.pythonhosted.org/packages/07/18/3ebc9263daccd4c41a5d90785f467eb24d450355f8c7089906d154677797/optax-0.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/23/93/4e45e37f26c820216704b36b8e67cc55c490a7abd287a78a26a2c0e21386/lazy_loader-0.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/23/cd/066e86230ae37ed0be70aae89aabf03ca8d9f39c8aea0dec8029455b5540/opt_einsum-3.4.0-py3-none-any.whl
@@ -317,7 +317,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/python_abi-3.13-9_cp313.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
       - pypi: ./
-      - pypi: git+https://github.com/blackjax-devs/blackjax?branch=main#58dcc8bc7b5db39b26de5c19ff564d7c498087ca
+      - pypi: git+https://github.com/blackjax-devs/blackjax?rev=58dcc8bc7b5db39b26de5c19ff564d7c498087ca#58dcc8bc7b5db39b26de5c19ff564d7c498087ca
       - pypi: https://files.pythonhosted.org/packages/07/18/3ebc9263daccd4c41a5d90785f467eb24d450355f8c7089906d154677797/optax-0.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/0b/7c/14b8f5518f8951e9dca57ea80f44f8ea8bcc8671812e6cc38009f3205e57/nvidia_cuda_runtime-13.5.37-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/0b/7d/21c734e63423dc53fb1b1ebbb6dee84e9ccafbeeaa30e9ae07e6fdcdd15b/nvidia_cuda_nvcc-13.5.37-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
@@ -2209,10 +2209,12 @@ packages:
   requires_dist:
   - jax>=0.9.0
   - numpyro>=0.22.0
-  - blackjax>=1.7.1
+  - blackjax @ git+https://github.com/blackjax-devs/blackjax@58dcc8bc7b5db39b26de5c19ff564d7c498087ca
   - arviz>=1.3
-  requires_python: '>=3.13'
-- pypi: git+https://github.com/blackjax-devs/blackjax?branch=main#58dcc8bc7b5db39b26de5c19ff564d7c498087ca
+  - pytest>=8 ; extra == 'test'
+  - scipy ; extra == 'test'
+  requires_python: '>=3.11'
+- pypi: git+https://github.com/blackjax-devs/blackjax?rev=58dcc8bc7b5db39b26de5c19ff564d7c498087ca#58dcc8bc7b5db39b26de5c19ff564d7c498087ca
   name: blackjax
   version: 1.7.2.dev15+g58dcc8bc7
   requires_dist:
