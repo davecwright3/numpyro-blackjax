@@ -3,7 +3,7 @@
 The prior is N(0, 3^2) in each coordinate and the likelihood N(y | x, diag(s^2))
 with widths s spread log-uniformly over [0.5, 2] and data y = 1. Prior and
 posterior are both Gaussian, so log Z and the posterior moments are exact.
-The information H grows linearly with the dimension, about 1.1 nats per
+The information H grows linearly with the dimension, about 0.77 nats per
 coordinate here.
 
 For each dimension the script reports, over --runs seeds: the log Z error and

@@ -7,7 +7,7 @@ from numpyro.infer.autoguide import AutoDiagonalNormal, AutoLowRankMultivariateN
 from test_mcmc import gaussian, gaussian_posterior
 from test_outliers import small_hierarchical
 
-from numpyro_blackjax_samplers import LAPS, MEADS, ChEES, compile_model
+from numpyro_blackjax_samplers import AdjustedMCLMC, ChEES, compile_model
 from numpyro_blackjax_samplers.mcmc._run import compile_for_mcmc, starting_positions
 
 
@@ -59,9 +59,7 @@ def test_chees_from_advi():
     assert abs(float(sigma.std()) - 0.030) < 0.004
 
 
-@pytest.mark.parametrize("sampler", [MEADS, LAPS])
-def test_other_samplers_accept_svi_init(sampler):
-    result = sampler(gaussian, num_chains=16, init=AutoLowRankMultivariateNormal,
-                     **({"num_warmup": 50, "num_samples": 10} if sampler is MEADS else {})
-                     ).run(jax.random.key(0))
+def test_adjusted_mclmc_accepts_svi_init():
+    result = AdjustedMCLMC(gaussian, num_chains=16, init=AutoLowRankMultivariateNormal,
+                           num_warmup=50, num_samples=10).run(jax.random.key(0))
     assert np.all(np.isfinite(np.asarray(result.get_samples()["x"])))

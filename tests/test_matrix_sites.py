@@ -10,7 +10,7 @@ import numpyro
 import numpyro.distributions as dist
 import pytest
 
-from numpyro_blackjax_samplers import MEADS, ChEES
+from numpyro_blackjax_samplers import ChEES
 
 SCALES = jnp.array([[0.5, 1.0, 2.0], [1.0, 3.0, 0.2]])
 
@@ -20,13 +20,11 @@ def matrix_model():
     numpyro.sample("s", dist.HalfNormal(1.0))
 
 
-@pytest.mark.parametrize("sampler", [ChEES, MEADS, "chees_within"])
+@pytest.mark.parametrize("sampler", [ChEES, "chees_within"])
 def test_matrix_site(sampler):
     kwargs: dict[str, Any] = dict(num_chains=64, num_warmup=500, num_samples=200)
     if sampler == "chees_within":
         sampler, kwargs["mass_matrix"] = ChEES, "within_chain"
-    if sampler is MEADS:
-        kwargs["thinning"] = 4
     result = sampler(matrix_model, **kwargs).run(jax.random.key(0))
     assert result.positions["w"].shape == (64, 200, 2, 3)
     w = result.get_samples()["w"]

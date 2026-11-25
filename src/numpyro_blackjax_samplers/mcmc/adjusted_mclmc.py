@@ -40,7 +40,7 @@ FINAL_FRACTION = 0.1
 
 
 def _integration_steps(key, avg_num_steps):
-    """Draw the number of integration steps uniformly, with mean about ``avg_num_steps``."""
+    """Draw a uniform number of integration steps with mean about ``avg_num_steps``."""
     return jnp.ceil(jax.random.uniform(key) * rescale(avg_num_steps)).astype(jnp.int32)
 
 
@@ -59,10 +59,11 @@ def ensemble_warmup(
     ``metric="variance_diag"`` the metric is the variance of the positions.
     With ``"fisher_diag"`` it is ``sqrt(Var[x] / Var[grad log p])``
     (Seyboldt et al.), from the positions and the gradients that the states
-    already hold.
+    already hold. With ``windows=False`` the metric stays fixed and only the
+    step size adapts.
 
     Returns the final states, the step size, the metric, the per-step mean
-    acceptance and step size, and the leapfrog steps per chain.
+    acceptance and step size, and the integration steps per chain.
     """
     num_chains, dim = states.position.shape
     kernel = adjusted_mclmc_dynamic.build_kernel(
@@ -144,10 +145,15 @@ def trajectory_length_pilot(logdensity_fn, states, rng_key, num_steps, step_size
     """Set the trajectory length from the autocorrelation of a short pilot run.
 
     Runs all chains for ``num_steps`` transitions with mean ``avg`` integration
-    steps, estimates the effective sample size per transition of each
-    coordinate over all chains, and returns Blackjax's rule for adjusted MCLMC,
-    ``L = 0.5 * L_pilot / (ESS per transition)``, as a mean number of
-    integration steps. The rule averages the ESS over coordinates.
+    steps and estimates the effective sample size per transition of each
+    coordinate over all chains. Blackjax's rule for adjusted MCLMC,
+    ``L = 0.5 * L_pilot / (ESS per transition)``, with the ESS averaged over
+    coordinates, gives the new mean number of integration steps. The value is
+    clipped to ``[MIN_AVG, MAX_AVG]``, and a non-finite value falls back to
+    ``avg``.
+
+    Returns the final states, the new mean number of integration steps and the
+    integration steps per chain.
     """
     num_chains = states.position.shape[0]
     kernel = adjusted_mclmc_dynamic.build_kernel(
@@ -174,51 +180,62 @@ def trajectory_length_pilot(logdensity_fn, states, rng_key, num_steps, step_size
 class AdjustedMCLMC:
     """Metropolis-adjusted microcanonical HMC (Robnik et al. 2025) on many chains.
 
-    Each transition fully refreshes the momentum and integrates the
-    isokinetic (microcanonical) dynamics for a random number of steps, then
-    accepts or rejects the end point. The class wraps
-    :func:`blackjax.adjusted_mclmc_dynamic` and Blackjax's tuner,
-    :func:`blackjax.adjusted_mclmc_find_L_and_step_size`.
+    Each transition fully refreshes the momentum, integrates the isokinetic
+    dynamics of microcanonical HMC for a random number of steps, then accepts or
+    rejects the end point. The class wraps :func:`blackjax.adjusted_mclmc_dynamic`.
 
     Blackjax's tuner, :func:`blackjax.adjusted_mclmc_find_L_and_step_size`,
-    adapts one chain. Per-chain estimates of the metric from a few hundred
-    transitions failed on some chains in float32 on a GPU. This class tunes
-    the ensemble instead, as ChEES and MEADS do. All chains share one step
-    size and one diagonal metric. Dual averaging sets the step size from the
-    acceptance rate averaged over chains. Blackjax's Stan-style windows set
-    the metric from the draws of every chain in each window. Sampling then
-    runs with the final step size, metric and trajectory length fixed.
+    adapts a single chain. Per-chain metric estimates from a few hundred
+    transitions failed on some chains in float32 on a GPU. This class tunes the
+    ensemble instead. All chains share one step size and one diagonal metric.
+    Dual averaging sets the step size from the acceptance rate averaged over
+    chains. Blackjax's Stan-style windows set the metric from the positions of
+    every chain in each window. Sampling then runs with the final step size,
+    metric and trajectory length fixed.
 
     Parameters
     ----------
     model
         A NumPyro model with continuous latent sites and at least 2 latent
-        dimensions.
+        dimensions. ``run`` raises ``ValueError`` for a model with one.
     num_chains, num_warmup, num_samples, thinning
-        As for :class:`numpyro_blackjax_samplers.ChEES`.
+        Chains run together, warmup transitions, draws kept per chain and
+        transitions per kept draw.
     target_acceptance_rate
-        Target of the step-size adaptation. Blackjax uses 0.65 for this
-        kernel.
+        Target of the step-size adaptation for the acceptance rate averaged
+        over chains. The default, 0.65, is Blackjax's for this kernel.
     target_num_integration_steps
         Mean number of integration steps per transition during the windowed
-        warmup, Blackjax's default of 2. With ``tune_trajectory`` it is only
-        the starting value.
+        warmup. The default, 2, is Blackjax's. With ``tune_trajectory`` it is
+        only the starting value.
     tune_trajectory
         After the windowed warmup, set the trajectory length from the
-        autocorrelation of a pilot run of all chains (Blackjax's rule), then
-        adapt the step size again. The pilot and the final adaptation each
-        take a tenth of ``num_warmup``. On a 204-dimensional hierarchical
-        model the best mean number of integration steps was 8 and on a
-        25-dimensional logistic regression 4.
+        autocorrelation of a pilot run of all chains, by Blackjax's rule, then
+        adapt the step size again at the new length. The pilot and the final
+        adaptation each take a tenth of ``num_warmup``. The mean number of
+        integration steps is clipped to [1.1, 128]. The best value depends on
+        the target: 8 on a 204-D hierarchical model, 4 on a 25-D logistic
+        regression.
     metric
         Diagonal metric estimator. ``"variance_diag"`` (default) is the
-        variance of the positions of all chains. ``"fisher_diag"`` also uses
-        their gradients. On four benchmark targets the Fisher metric was no
-        better with the trajectory length tuned, and 30% worse on the
-        204-dimensional model.
-    init, superchains, prior_factor_sites
-        As for :class:`numpyro_blackjax_samplers.MEADS`. The default
-        ``init`` is ``"advi"``, as for ChEES.
+        variance of the positions of all chains. ``"fisher_diag"`` is
+        ``sqrt(Var[x] / Var[grad log p])`` from their positions and gradients.
+        With the trajectory length tuned, ``"fisher_diag"`` was no better on
+        four test targets and 30% worse on a 204-D hierarchical model. Other
+        values raise ``ValueError``.
+    init
+        Where the chains start: ``"advi"`` (default), ``"uniform"``,
+        ``"prior"``, ``"pathfinder"``, a NumPyro autoguide class or instance,
+        a previous result, or a dict of unconstrained positions with leaves
+        ``(n, ...)``. See :class:`~numpyro_blackjax_samplers.ChEES` for each
+        choice.
+    superchains
+        Number of superchains, groups of chains that share a starting point,
+        for nested R-hat. It must be at least 2 and split ``num_chains`` into
+        groups of at least 2 chains, or the constructor raises ``ValueError``.
+        The default, None, starts every chain at its own point.
+    prior_factor_sites
+        Factor sites that belong to the prior (see :func:`compile_model`).
     progress_bar
         Show tqdm bars for warmup and sampling.
     """
@@ -258,7 +275,13 @@ class AdjustedMCLMC:
         self.progress_bar = progress_bar
 
     def run(self, rng_key: jax.Array, *model_args, **model_kwargs) -> MCMCResult:
-        """Warm up and sample. ``model_args`` / ``model_kwargs`` go to the model."""
+        """Warm up and sample, passing ``model_args`` and ``model_kwargs`` to the model.
+
+        Returns an :class:`MCMCResult`. Its ``parameters`` hold ``step_size``,
+        ``L`` (the mean trajectory length), ``avg_num_integration_steps`` and
+        ``inverse_mass_matrix``. Its ``warmup_acceptance_rate`` is NaN during
+        the trajectory-length pilot.
+        """
         compiled, logdensity_fn = compile_for_mcmc(
             self.model, model_args, model_kwargs, self.prior_factor_sites
         )

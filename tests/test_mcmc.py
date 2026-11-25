@@ -8,7 +8,7 @@ import numpyro.distributions as dist
 import pytest
 from numpyro.infer import Predictive
 
-from numpyro_blackjax_samplers import MEADS, AdjustedMCLMC, ChEES, MCMCResult, TemperedSMC
+from numpyro_blackjax_samplers import AdjustedMCLMC, ChEES, MCMCResult, TemperedSMC
 
 SCALES = jnp.array([0.05, 0.3, 1.0, 3.0, 10.0])
 CORR = 0.9
@@ -43,9 +43,6 @@ Y = jnp.array([3, 1, 4, 1, 5, 9, 2, 6, 5, 3])
 
 SAMPLERS = {
     "chees": lambda model, **kw: ChEES(model, num_chains=64, num_warmup=500, num_samples=250, **kw),
-    "meads": lambda model, **kw: MEADS(
-        model, num_chains=64, num_warmup=1000, num_samples=250, thinning=8, **kw
-    ),
     "amclmc": lambda model, **kw: AdjustedMCLMC(
         model, num_chains=64, num_warmup=1000, num_samples=500, **kw
     ),
@@ -109,7 +106,7 @@ def test_init_from_results_and_into_smc():
         lam = numpyro.sample("lam", dist.Gamma(2.0, 1.0))
         numpyro.sample("y", dist.Poisson(lam), obs=y[:5])
 
-    first = MEADS(reference, num_chains=16, num_warmup=200, num_samples=64, thinning=2).run(
+    first = ChEES(reference, num_chains=16, num_warmup=200, num_samples=64, thinning=2).run(
         jax.random.key(4), Y
     )
     # MCMC restarted from MCMC draws
@@ -137,8 +134,6 @@ def test_init_from_results_and_into_smc():
 
 
 def test_validation():
-    with pytest.raises(ValueError, match="divisible"):
-        MEADS(gaussian, num_chains=10, num_folds=4)
     with pytest.raises(ValueError, match="num_chains"):
         ChEES(gaussian, num_chains=1)
 

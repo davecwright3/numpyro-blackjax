@@ -1,4 +1,4 @@
-"""TemperedSMC, PersistentSMC and Blackjax's adaptive tempered SMC on mixtures.
+"""TemperedSMC and Blackjax's adaptive tempered SMC on mixtures.
 
 All samplers get the same targets, particles, seeds and MCMC sweeps per
 temperature. Each row reports the errors with the gradient evaluations per
@@ -13,11 +13,11 @@ import numpy as np
 from blackjax_baseline import run_blackjax
 from common import TARGETS, fmt, summarise, target
 
-from numpyro_blackjax_samplers import PersistentSMC, TemperedSMC
+from numpyro_blackjax_samplers import TemperedSMC
 
 p = argparse.ArgumentParser()
 p.add_argument("--targets", nargs="*", default=list(TARGETS))
-p.add_argument("--samplers", nargs="*", default=["blackjax", "tsmc", "tsmc+gmm", "ps", "ps+gmm"])
+p.add_argument("--samplers", nargs="*", default=["blackjax", "tsmc", "tsmc+gmm"])
 p.add_argument("--runs", type=int, default=16)
 p.add_argument("--particles", type=int, default=2000)
 a = p.parse_args()
@@ -41,12 +41,8 @@ for name in a.targets:
             row["steps"] = float(np.mean(n))
         else:
             gm = "auto" if s.endswith("+gmm") else None
-            if s.startswith("tsmc"):
-                r = TemperedSMC(mix.model, num_particles=N, num_independent_runs=R, global_move=gm).run(jax.random.key(0))
-                x = r.particles["x"]
-            else:
-                r = PersistentSMC(mix.model, num_particles=N, num_independent_runs=R, global_move=gm, max_steps=80).run(jax.random.key(0))
-                x = np.stack([np.asarray(r.get_samples(run=i)["x"]) for i in range(R)])
+            r = TemperedSMC(mix.model, num_particles=N, num_independent_runs=R, global_move=gm).run(jax.random.key(0))
+            x = r.particles["x"]
             row = summarise(mix, x, r.log_Z, grads_of(r, 1 if gm else 0))
             row["steps"] = float(np.mean(r.num_steps))
         print(f"  {s:9s} {fmt(row)} | {time.time() - t:.0f}s", flush=True)

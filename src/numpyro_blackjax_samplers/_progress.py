@@ -2,7 +2,7 @@
 
 tqdm draws the bars on the host. The compiled loops report to them through
 ``jax.debug.callback``, as NumPyro's MCMC progress bar does. A loop with a
-known length reports about 20 times; an SMC run reports once per temperature
+known length reports about 20 times. An SMC run reports once per temperature
 step. A disabled :class:`Progress` adds nothing to the compiled program.
 """
 
@@ -38,9 +38,10 @@ class Progress:
     def steps(self, label, step, total, *, grow_by=None, **stats):
         """Report step ``step`` (0-based, traced) of a loop of ``total`` steps.
 
-        ``stats`` are traced scalars shown after the bar. With ``grow_by``,
-        the bar's total grows in multiples of ``grow_by`` when the loop runs
-        past it, as the first ChEES warmup phase does when it extends itself.
+        The bar shows ``stats``, which are traced scalars, after the count.
+        With ``grow_by``, the bar's total grows in multiples of ``grow_by``
+        when the loop runs past it. The first ChEES warmup phase uses this when
+        it extends itself.
         """
         if not self.enabled:
             return

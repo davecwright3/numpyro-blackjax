@@ -4,7 +4,7 @@ For each target, runs ChEES with --chains chains in --superchains groups and
 --samples draws per chain, for several warmup lengths. Reports wall time of a
 second run (compilation cached), total gradients per chain, nested R-hat
 (ArviZ), and the worst error of posterior means (in reference sds) and sds
-against the cached NUTS references of smc_vs_chees.py.
+against the cached NUTS references of targets.py.
 
     python benchmarks/short_chains.py --ref nuts_refs.npz
 """
@@ -15,7 +15,7 @@ import time
 import arviz as az
 import jax
 import numpy as np
-from smc_vs_chees import ALL_TARGETS, SITES, flat, reference
+from targets import ALL_TARGETS, SITES, flat, reference
 
 from numpyro_blackjax_samplers import ChEES
 

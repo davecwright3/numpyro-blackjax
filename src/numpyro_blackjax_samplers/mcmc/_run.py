@@ -38,12 +38,11 @@ def flatten_if_needed(
 ):
     """Flatten positions to one vector per chain when Blackjax needs it.
 
-    Blackjax's ChEES and MEADS adaptations assume every position leaf is at
-    most a vector per chain. With a site of two or more dimensions per chain,
-    ``chees_adaptation`` fails to broadcast. A pulsar-timing model with leaf
-    shape (1024, 67, k) failed this way. This function runs such models on
+    Blackjax's ChEES adaptation assumes every position leaf is at most a
+    vector per chain. With a site of two or more dimensions per chain,
+    ``chees_adaptation`` fails to broadcast. This function runs such models on
     one flat vector per chain. Other models are left unchanged, so their
-    random streams and results stay as they were. ``force`` flattens every
+    random streams and results do not change. ``force=True`` flattens every
     model.
 
     Returns ``(logdensity_fn, positions, unflatten_draws)``.
@@ -68,11 +67,11 @@ def outlier_chains(logdensity: jax.Array, threshold: float) -> jax.Array:
     A chain is flagged when its log density is more than ``threshold``
     robust standard deviations below the median over chains. The robust
     standard deviation is 1.4826 times the median absolute deviation, and at
-    least 1 nat. A flagged chain is far out of the bulk, for example stuck
-    where the step size tuned for the other chains cannot move it. A genuine
-    second mode sits within tens of nats of the main one and is not flagged
-    at the default threshold. Chains with a non-finite log density are
-    flagged too."""
+    least 1 nat. Chains with a non-finite log density are flagged too. A
+    flagged chain is far out of the bulk, for example stuck where the step
+    size tuned for the other chains cannot move it. A chain within
+    ``threshold`` nats of the median is never flagged, so a second mode that
+    close to the bulk is kept."""
     finite = jnp.isfinite(logdensity)
     median = jnp.nanmedian(jnp.where(finite, logdensity, jnp.nan))
     scale = jnp.maximum(
@@ -130,10 +129,10 @@ PATHFINDER_MAXITER = 100
 PATHFINDER_ELBO_SAMPLES = 32
 PATHFINDER_BATCH = 8  # paths run at once, and ELBO entries / evaluations per batch
 # Blackjax's L-BFGS stops when |f_k - f_{k+1}| / max(|f_k|, |f_{k+1}|, 1) < ftol.
-# The test is relative, so the default 1e-5 stops a model with log density ~8e6
-# while each step still gains ~80 nats. On a 67-pulsar PTA it stopped after 3-7
-# of 100 iterations, with chains 60 posterior sds out. A tiny ftol leaves
-# maxiter and gtol to decide.
+# The test is relative, so the default 1e-5 stops a model with log density about
+# 8e6 while each step still gains about 80 nats. On one such model it stopped after
+# 3 to 7 of 100 iterations, with chains 60 posterior sds out. A tiny ftol leaves
+# maxiter and gtol to decide when to stop.
 PATHFINDER_FTOL = 1e-12
 
 
@@ -218,9 +217,9 @@ def svi_positions(
     autoguide instance. ``"advi"`` means ``AutoDiagonalNormal``, which is
     mean-field ADVI (Kucukelbir et al. 2017). MAP and Pathfinder find the
     mode. The ELBO's entropy term instead keeps the fit out of narrow
-    high-density regions, such as the neck of a hierarchical funnel. Fits are
-    usually narrower than the posterior, so the draws are less dispersed than
-    posterior draws, and ``r_hat`` is a weaker check. A draw with a
+    high-density regions, such as the neck of a hierarchical funnel. The fit
+    may be narrower than the posterior. Its draws are then less dispersed
+    than posterior draws, and ``r_hat`` is a weaker check. A draw with a
     non-finite log density is replaced by the guide's median."""
     import optax
     from numpyro.infer import SVI, Trace_ELBO
@@ -277,9 +276,10 @@ def starting_positions(
     See the samplers' ``init`` parameter for the choices. With
     ``superchains=K``, K points are drawn. With M = num_chains // K, chains
     ``k*M .. (k+1)*M - 1`` all start at point k, the layout nested R-hat
-    needs. ``init="pathfinder"`` needs ``logdensity_fn``, and with
-    superchains each superchain's point comes from its own path. ``"advi"``
-    and autoguides need ``logdensity_fn`` and ``model_call``.
+    needs. ``init="pathfinder"`` needs ``logdensity_fn``. With superchains,
+    each superchain's point comes from its own path. ``"advi"`` and
+    autoguides need ``logdensity_fn`` and ``model_call``, or this function
+    raises ``ValueError``.
     """
     if isinstance(init, str) and init == "pathfinder" and logdensity_fn is None:
         raise ValueError("init='pathfinder' needs the log density.")

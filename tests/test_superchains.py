@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from test_mcmc import gaussian
 
-from numpyro_blackjax_samplers import MEADS, ChEES, compile_model
+from numpyro_blackjax_samplers import AdjustedMCLMC, ChEES, compile_model
 from numpyro_blackjax_samplers.mcmc._run import starting_positions
 
 
@@ -44,8 +44,8 @@ def test_converged_and_unconverged():
     assert np.isnan(nested_rhat(run(500, samples=3), method="identity"))
 
 
-def test_meads_and_defaults():
-    result = MEADS(gaussian, num_chains=32, superchains=4, num_warmup=100, num_samples=10).run(
+def test_adjusted_mclmc_and_defaults():
+    result = AdjustedMCLMC(gaussian, num_chains=32, superchains=4, num_warmup=100, num_samples=10).run(
         jax.random.key(1)
     )
     assert result.superchain_size == 8

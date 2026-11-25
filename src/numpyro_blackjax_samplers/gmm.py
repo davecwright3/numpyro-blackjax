@@ -108,10 +108,22 @@ def fit_gmm(
 
     Parameters
     ----------
+    rng_key
+        Key for the k-means++ initialisation.
     x
         Equally weighted points, shape ``(n, m)``.
+    num_components
+        Number of mixture components ``K``.
+    num_iterations
+        EM iterations, a fixed number.
     covariance
-        ``"full"`` or ``"diag"``.
+        ``"full"`` or ``"diag"``. Any other value raises ``ValueError``.
+    regularization
+        Fraction of the population variance added to each covariance diagonal.
+
+    Returns
+    -------
+    GMM
     """
     if covariance not in ("full", "diag"):
         raise ValueError("covariance must be 'full' or 'diag'.")

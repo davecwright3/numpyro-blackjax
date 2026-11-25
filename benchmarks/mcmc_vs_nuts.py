@@ -1,4 +1,4 @@
-"""ChEES, and optionally MEADS, AdjustedMCLMC and LAPS, against NumPyro NUTS on four posteriors.
+"""ChEES, and optionally AdjustedMCLMC, against NumPyro NUTS on four posteriors.
 
 Each row reports, per sampler, target and seed:
 
@@ -8,12 +8,6 @@ Each row reports, per sampler, target and seed:
 - wall time, compilation included;
 - the largest difference of posterior means from NUTS, in units of the NUTS
   posterior standard deviation.
-
-LAPS returns one draw per chain, so it has no chain-based ESS. Its row puts
-gradients per chain in the grads/ESS column. That equals gradients per
-effective sample if the draws are close to independent. To check that, the
-row also reports the largest deviation of the LAPS standard deviations from
-the NUTS ones.
 
     pixi run python benchmarks/mcmc_vs_nuts.py [--targets ...] [--chees-chains 64]
 """
@@ -29,7 +23,7 @@ import numpyro.distributions as dist
 from numpyro.diagnostics import effective_sample_size
 from numpyro.infer import MCMC, NUTS
 
-from numpyro_blackjax_samplers import LAPS, MEADS, AdjustedMCLMC, ChEES
+from numpyro_blackjax_samplers import AdjustedMCLMC, ChEES
 
 jax.config.update("jax_enable_x64", True)
 
@@ -138,10 +132,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--targets", nargs="*", default=list(TARGETS))
     p.add_argument("--chees-chains", type=int, default=64)
-    p.add_argument("--meads", action="store_true", help="also run MEADS")
     p.add_argument("--amclmc", action="store_true", help="also run AdjustedMCLMC")
-    p.add_argument("--laps", action="store_true", help="also run LAPS")
-    p.add_argument("--laps-chains", type=int, default=512)
     p.add_argument("--seeds", type=int, default=2)
     a = p.parse_args()
     print(f"device {jax.devices()[0].platform}")
@@ -160,9 +151,6 @@ def main():
             samplers = {
                 f"ChEES x{a.chees_chains}": lambda m: ChEES(m, num_chains=a.chees_chains, num_warmup=1000, num_samples=1000),
             }
-            if a.meads:
-                samplers[f"MEADS x{a.chees_chains}"] = lambda m: MEADS(
-                    m, num_chains=a.chees_chains, num_warmup=1000, num_samples=500, thinning=8)
             if a.amclmc:
                 samplers[f"AMCLMC x{a.chees_chains}"] = lambda m: AdjustedMCLMC(
                     m, num_chains=a.chees_chains, num_warmup=1000, num_samples=1000)
@@ -177,19 +165,6 @@ def main():
                 if "num_leapfrog_steps" in result.parameters:
                     notes += f", L {float(result.parameters['num_leapfrog_steps']):.1f}"
                 print(f"{name:22s} {label:10s} {ess:8.0f} {g / ess:10.1f} {s:8.1f} {ess / s:8.0f} {diff:14.3f}  {notes}", flush=True)
-            if a.laps:
-                t = time.perf_counter()
-                result = LAPS(model, num_chains=a.laps_chains, num_burn_in=1000, num_gradients=2000).run(key)
-                samples = result.get_samples()
-                jax.block_until_ready(samples)
-                s = time.perf_counter() - t
-                n = result.num_chains
-                diff = max(float(np.max(np.abs(np.asarray(samples[k]).mean(0) - ref_mean[k]) / ref_sd[k])) for k in sites)
-                sd_dev = max(float(np.max(np.abs(np.asarray(samples[k]).std(0) / ref_sd[k] - 1))) for k in sites)
-                p_ = result.parameters
-                notes = (f"draws=chains; max|sd/sd_NUTS-1| {sd_dev:.3f}; burn-in {p_['burn_in_steps']}, "
-                         f"step {p_['step_size']:.3g}, 1/sqrt(N) {1 / np.sqrt(n):.3f}")
-                print(f"{name:22s} {'LAPS x' + str(n):10s} {n:8d} {result.num_gradients:10.1f} {s:8.1f} {n / s:8.0f} {diff:14.3f}  {notes}", flush=True)
 
 
 if __name__ == "__main__":

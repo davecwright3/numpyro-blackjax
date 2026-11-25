@@ -96,8 +96,9 @@ class IndependenceProposal(NamedTuple):
     sample
         ``rng_key -> dict``. One draw.
     log_prob
-        ``dict -> scalar``. Its normalised log density. It must be positive
-        wherever the target is, unless the fitted mixture covers the rest.
+        ``dict -> scalar``. The normalised log density of ``sample``. The
+        density must be positive wherever the target is, unless the fitted
+        mixture covers the rest.
     """
 
     sample: Callable[[jax.Array], dict]
@@ -138,27 +139,29 @@ def gmm_move(
     unconstrained space. Before every HMC sweep each particle proposes new
     values :math:`y \sim q` for those sites, keeping the others, and accepts
     with probability
-    :math:`\min\{1, \pi(x')\,q(x_S) / (\pi(x)\,q(y))\}`.
-    The proposal does not depend on the current position. This makes it the
-    only move that can take particles between well-separated modes, and so
-    correct mode weights that resampling got wrong.
+    :math:`\min\{1, \pi(x')\,q(x_S) / (\pi(x)\,q(y))\}`, where :math:`x_S` is
+    the current value of the sites and :math:`x'` is :math:`x` with :math:`x_S`
+    replaced by :math:`y`. The proposal does not depend on the current
+    position. It is the only move in the sampler that can take particles
+    between well-separated modes, and so correct mode weights that resampling
+    got wrong.
 
-    The mixture uses the same cross-fitting as the metric. A mixture fitted on
-    one half of the population moves the other half, so a particle's proposal
-    does not depend on that particle.
+    With ``cross_fit=True`` in :func:`hmc_mutation`, a mixture fitted on one
+    half of the population moves the other half, so a particle's proposal does
+    not depend on that particle.
 
     Parameters
     ----------
     sites
-        Names of the latent sites the move updates. Choose the few multimodal
-        sites. The particles give a poor estimate of a full-covariance mixture
-        over many dimensions.
+        Names of the latent sites the move updates, or ``None`` for all of
+        them. Choose the few multimodal sites, because a full-covariance mixture
+        estimated from the particles is poor in many dimensions.
     num_components
         Mixture components. More components than modes is harmless.
     num_em_iterations
-        EM iterations per fit. The fit costs ``O(num_em_iterations * K * N
-        * m^2)`` per mutation. This cost matters only when the likelihood is
-        cheap to evaluate.
+        EM iterations per fit. A fit costs ``O(num_em_iterations * K * N *
+        m^2)`` per mutation, for ``K`` components, ``N`` particles and
+        ``m`` dimensions. The cost matters only for a cheap likelihood.
     covariance
         ``"full"`` or ``"diag"`` component covariances.
     covariance_scale
@@ -168,19 +171,25 @@ def gmm_move(
         ``(1 - weight_floor) * fitted + weight_floor / num_components``. Every
         component therefore has weight at least ``weight_floor /
         num_components``, and a mode with few particles is still proposed.
+        Must be in ``[0, 1]``.
     proposal
         An :class:`IndependenceProposal` over ``sites`` that does not come
         from the particles, for example one built from a search of the data.
         The move then proposes from the mixture
         :math:`(1 - w)\,q_\text{fitted} + w\,q_\text{user}`, with
-        :math:`w` = ``proposal_weight``. The fitted mixture can only
-        propose where particles already are. A user proposal can put particles
-        in a mode that none has reached, which nothing else in the sampler
-        can do. The move stays exact for any proposal: a poor one is rejected,
-        and costs one log-density evaluation per particle and sweep.
+        :math:`w` = ``proposal_weight``. The fitted mixture proposes only
+        where particles already are. A user proposal can put particles in a
+        mode that none has reached. The move stays exact for any proposal. A
+        poor proposal is rejected, at a cost of one log-density evaluation per
+        particle and sweep.
     proposal_weight
         :math:`w` above, in ``(0, 1]``. With 1 the mixture is not fitted.
         Ignored without ``proposal``.
+
+    Raises
+    ------
+    ValueError
+        If ``weight_floor`` or ``proposal_weight`` is out of range.
     """
     if not 0.0 <= weight_floor <= 1.0:
         raise ValueError("weight_floor must be in [0, 1].")
@@ -206,7 +215,8 @@ def resolve_global_move(global_move, dim: int) -> GlobalMove | None:
 
     ``"auto"`` becomes ``gmm_move()`` over all sites if
     ``dim <= AUTO_GLOBAL_MOVE_MAX_DIM``, and no global move otherwise.
-    ``None`` and :class:`GlobalMove` instances are returned unchanged.
+    ``None`` and :class:`GlobalMove` instances are returned unchanged. Any other
+    string raises ``ValueError``.
     """
     if isinstance(global_move, str):
         if global_move != "auto":
@@ -230,47 +240,59 @@ def hmc_mutation(
 ) -> Mutation:
     r"""Fixed-length HMC, retuned from the particle population at every SMC step.
 
-    All tuning parameters are shared across particles:
+    All tuning parameters are shared across particles. At the start of each
+    mutation the metric is re-estimated from the particles and the gradients of
+    the current target at them. If the new estimate is not finite, the previous
+    one is kept. After each sweep the step size is updated by
+    :math:`\log\epsilon \mathrel{+}= \text{rate}\,(\bar a - a^*)`, where
+    :math:`\bar a` is the mean acceptance rate over particles. The step size is
+    in metric-normalised units, so it carries over between temperatures. Each
+    trajectory has ``ceil(trajectory_length / step_size)`` leapfrog steps,
+    clipped to ``[1, max_num_integration_steps]``.
 
-    - **Metric.** Re-estimated at the start of each mutation from the particles
-      and the gradients of the *current* target at them (see
-      :mod:`~numpyro_blackjax_samplers.geometry`).
-    - **Step size.** After each of the ``num_mcmc_steps`` sweeps,
-      :math:`\log\epsilon \mathrel{+}= \text{rate}\,(\bar a - a^*)` with
-      :math:`\bar a` the mean acceptance rate over particles. Because the metric
-      is re-estimated per temperature, the step size is in metric-normalised
-      units and carries over between temperatures. Each particle's step size is
-      multiplied by a uniform draw from ``[1 - step_size_jitter,
-      1 + step_size_jitter]`` to avoid resonances.
-    - **Trajectory length.** ``trajectory_length`` is in metric-normalised
-      units, where a well-preconditioned target has unit scale. The number of
-      leapfrog steps is ``ceil(trajectory_length / step_size)``, capped at
-      ``max_num_integration_steps``. Trajectories therefore keep their length
-      as the step size shrinks, until the cap is reached.
+    Parameters
+    ----------
+    metric
+        Name of a metric estimator in
+        :data:`~numpyro_blackjax_samplers.geometry.METRIC_ESTIMATORS`, or a
+        callable ``(positions, grads) -> inverse_mass_matrix`` such as
+        :func:`~numpyro_blackjax_samplers.geometry.block`. See
+        :mod:`~numpyro_blackjax_samplers.geometry`.
+    num_mcmc_steps
+        HMC sweeps per mutation.
+    target_acceptance_rate
+        Mean acceptance rate :math:`a^*` that the step size adaptation aims for.
+    trajectory_length
+        Integration time in metric-normalised units, where a well-preconditioned
+        target has unit scale. Trajectories keep this length as the step size
+        shrinks, until ``max_num_integration_steps`` caps them.
+    max_num_integration_steps
+        Upper bound on the leapfrog steps per trajectory.
+    step_size_jitter
+        Each particle's step size is multiplied by a uniform draw from
+        ``[1 - step_size_jitter, 1 + step_size_jitter]``, to avoid resonances.
+    adaptation_rate
+        The rate in the step size update above.
+    initial_step_size
+        Step size of the first mutation. Defaults to ``dim ** -0.25``.
+    cross_fit
+        Split the population in two and move each half with the metric
+        estimated from the other half. A metric estimated from the particles it
+        then moves makes each particle's kernel depend on that particle, which
+        biases the evidence estimate low. The bias grows with the number of
+        metric parameters and with the step size. With a ``dense`` metric and
+        1000 particles on a 30-D Gaussian it was about -0.16 in log Z without
+        cross-fitting, and within two standard errors of zero with it. Diagonal
+        metrics showed no measurable bias. The step size is still adapted from
+        the whole population.
+    global_move
+        A :func:`gmm_move`, or ``None``. With a global move, an independence
+        Metropolis-Hastings step with a Gaussian-mixture proposal precedes each
+        HMC sweep.
 
-    Cross-fitting
-    -------------
-    A metric estimated from the particles it is then used to move makes each
-    particle's kernel depend on that particle. This biases the evidence
-    estimate low, by an amount that grows with the number of metric parameters
-    per particle and with the step size. Measured on isotropic Gaussian
-    targets with 1000 particles and a ``dense`` metric: about -0.16 in log Z
-    in 30 dimensions at the default acceptance target, and about -0.14 in 10
-    dimensions at a target of 0.65. With ``cross_fit=True`` (default) the
-    population is split in two and each half is moved with the metric
-    estimated from the other half. In the same experiments this reduced the
-    bias to within about two standard errors of zero (+0.04 +- 0.02 and
-    -0.04 +- 0.01). The price is that each metric is estimated from half the
-    particles. Diagonal metrics showed no measurable bias either way.
-
-    The step size is still adapted from the whole population within a
-    mutation. It is a single shared scalar, and its effect is negligible.
-
-    Global move
-    -----------
-    With ``global_move=gmm_move(...)`` each HMC sweep is preceded by an
-    independence Metropolis-Hastings move whose proposal is a Gaussian
-    mixture fitted to the particles (see :func:`gmm_move`).
+    Returns
+    -------
+    Mutation
     """
     estimator = resolve_metric_estimator(metric)
     kernel = blackjax.hmc.build_kernel()

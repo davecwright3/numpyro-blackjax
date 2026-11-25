@@ -1,16 +1,21 @@
-"""ChEES warmup with a within-chain diagonal mass matrix.
+"""ChEES warmup with a within-chain mass matrix, and a per-chain first phase.
 
 Blackjax's ``chees_adaptation(mass_matrix_estimation="diagonal")`` pools the
 positions of all chains into one variance estimate. While the chains are still
 spread out, that estimate includes the spread *between* chains as well as the
-posterior width, and comes out far too wide. On a 458-dimensional model it was
-24x to 12,000x too wide. Dual averaging then drives the step size towards
-zero. The slow-direction length floor uses the same inflated covariance, so it
-lengthens the trajectory. This module runs Blackjax's warmup with the metric
-estimated *within* each chain: each chain's variance about its own mean,
-averaged over chains. That estimate does not include the spread between
-chains. Step size, trajectory length and the length floor are tuned exactly as
-in Blackjax. Only the variance estimator differs.
+posterior width, and comes out far too wide. Dual averaging then drives the step
+size towards zero. The slow-direction length floor uses the same inflated
+covariance, so it lengthens the trajectory.
+
+:func:`within_chain_chees_warmup` runs Blackjax's warmup with the metric
+estimated *within* each chain: each chain's variance about its own mean, averaged
+over chains. That estimate does not include the spread between chains. Step size,
+trajectory length and the length floor are tuned as in Blackjax. Only the variance
+estimator differs.
+
+:func:`independent_warmup` and :func:`settle_chains` run the first warmup phase
+of :class:`~numpyro_blackjax_samplers.mcmc.ChEES`, in which each chain tunes its
+own step size and metric.
 """
 
 from __future__ import annotations
@@ -66,7 +71,9 @@ def _inverse_mass_matrix(moments, threshold, fallback):
 
 
 def _covariance_block(moments, num_chains):
-    """The averaged within-chain covariance, as a MomentBlock with m2 / (count - 1) equal to it."""
+    """Return the averaged within-chain covariance as a MomentBlock.
+
+    The block's m2 / (count - 1) equals the covariance."""
     dof = num_chains * jnp.maximum(moments.count - 1.0, 1.0)
     return MomentBlock(count=dof + 1.0, mean=jnp.zeros(moments.m2.shape[1]), m2=moments.m2_full)
 
@@ -98,17 +105,18 @@ def independent_warmup(
     """Run a separate Stan-style warmup in each chain.
 
     Each chain runs HMC with a uniformly jittered number of leapfrog steps up
-    to ``max_leapfrog_steps``. It tunes its own step size by dual averaging,
-    and its own diagonal metric over doubling windows, regularised as in Stan.
-    The chains are vectorised, so in each transition every chain runs as many
-    steps as the longest one, at most ``max_leapfrog_steps``.
+    to ``max_leapfrog_steps``. It tunes its own step size by dual averaging
+    towards ``target_acceptance_rate``, and its own diagonal metric over
+    doubling windows, regularised as in Stan. With ``num_steps`` below 33 no
+    window fits, and the metric stays at its initial value. The chains are
+    vectorised, so in each transition every chain runs as many steps as the
+    longest one, at most ``max_leapfrog_steps``.
 
-    In a posterior whose scale changes from the tails to the bulk, one shared
-    step size cannot serve chains that are still far apart. The chains that
-    need the smallest step set it for all, and the rest barely move. An
-    ensemble metric estimated meanwhile is too wide. On a 458-D pulsar-timing
-    model it was 64x too wide at the median, and 480,000x in one red-noise
-    amplitude. Here each chain adapts to its own region.
+    When the posterior's scale changes between the tails and the bulk, one
+    shared step size cannot serve chains that are still far apart. The chains
+    that need the smallest step set it for all, and the rest barely move. A
+    metric pooled over chains at that stage is too wide. Here each chain
+    adapts to its own region.
 
     ``states`` are batched HMC states. The caller passes them in, instead of
     this function rebuilding them from positions, so the compiled program
@@ -299,13 +307,23 @@ def within_chain_chees_warmup(
 ):
     """Drop-in for ``blackjax.chees_adaptation(..., mass_matrix_estimation="diagonal")``.
 
+    The diagonal inverse mass matrix is each chain's variance about its own
+    mean, averaged over chains, over the steps after the first
+    ``mass_matrix_window_fraction`` of the warmup. Until each chain has at
+    least ``MIN_DRAWS_PER_CHAIN`` draws in the window, and the chains together
+    reach Blackjax's engagement threshold, the metric is
+    ``initial_inverse_mass_matrix``, or the identity if that is None.
+    ``length_floor`` applies Blackjax's trajectory-length floor, computed from
+    the averaged within-chain covariance.
+
     Returns an object with a method ``run(rng_key, positions, step_size, optim,
-    num_steps, *, max_sampling_steps, initial_states=None)``, which returns
-    ``((states, parameters), trace)``. ``trace`` has
+    num_steps, *, max_sampling_steps=1000, initial_states=None, progress=None)``,
+    which returns ``((states, parameters), trace)``. ``trace`` has
     ``trace.info.acceptance_rate``, ``trace.info.num_integration_steps`` and
     ``trace.adaptation_state.step_size``, per step. Positions are flat
     ``(num_chains, num_dim)`` arrays. ``initial_states`` reuses the log
-    density and gradient of existing states.
+    density and gradient of existing states. ``progress`` is a
+    :class:`~numpyro_blackjax_samplers._progress.Progress`.
     """
 
     def run(rng_key, positions, step_size, optim, num_steps, *, max_sampling_steps=1000,

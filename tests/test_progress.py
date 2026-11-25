@@ -4,7 +4,7 @@ import jax
 import numpy as np
 from test_mcmc import gaussian
 
-from numpyro_blackjax_samplers import ChEES, PersistentSMC, TemperedSMC
+from numpyro_blackjax_samplers import ChEES, TemperedSMC
 
 
 def test_chees_bar_leaves_draws_unchanged(capsys):
@@ -23,7 +23,5 @@ def test_chees_bar_leaves_draws_unchanged(capsys):
 def test_smc_bars(capsys):
     TemperedSMC(gaussian, num_particles=128, num_independent_runs=2,
                 progress_bar=True).run(jax.random.key(0))
-    PersistentSMC(gaussian, num_particles=128, progress_bar=True).run(jax.random.key(0))
     err = capsys.readouterr().err
     assert "TemperedSMC run 0" in err and "TemperedSMC run 1" in err
-    assert "PersistentSMC run 0" in err

@@ -8,7 +8,7 @@ import numpyro.distributions as dist
 import pytest
 from test_tempered_gaussian import PRIOR_SD, data
 
-from numpyro_blackjax_samplers import PersistentSMC, TemperedSMC, compile_model
+from numpyro_blackjax_samplers import TemperedSMC, compile_model
 from numpyro_blackjax_samplers.model import compile_path
 
 NUM_RUNS = 16
@@ -33,8 +33,8 @@ def log_evidence(y, noise):
     return float(sum(marginal.log_prob(y[:, j]) for j in range(y.shape[1])))
 
 
-@pytest.mark.parametrize("sampler", [TemperedSMC, PersistentSMC])
-def test_bayes_factor_against_analytic_and_two_runs(sampler):
+def test_bayes_factor_against_analytic_and_two_runs():
+    sampler = TemperedSMC
     y = data(5)
     log_bf = log_evidence(y, 1.0) - log_evidence(y, NOISE_REF)
     kwargs = dict(num_particles=500, num_independent_runs=NUM_RUNS)

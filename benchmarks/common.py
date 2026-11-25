@@ -1,4 +1,4 @@
-"""Helpers shared by the Phase 4 benchmarks. They are not package code.
+"""Helpers shared by the Gaussian-mixture benchmarks. They are not package code.
 
 Run the benchmarks from the repository root, for example
 ``pixi run python benchmarks/metrics.py``.
@@ -22,9 +22,9 @@ TARGETS = {
     "10d-80/20": dict(dim=10, posterior_weights=[0.8, 0.2]),
     "2d-widths": dict(dim=2, posterior_weights=[0.5, 0.5], sigmas=[0.2, 0.6]),
     "10d-widths": dict(dim=10, posterior_weights=[0.5, 0.5], sigmas=[0.2, 0.3]),
-    # Expected failure of tempering: at intermediate temperatures the narrow
-    # mode holds about 3**(-10 (1 - lambda)) of the mass and loses all its
-    # particles.
+    # Tempering is expected to fail on this target. At intermediate
+    # temperatures the narrow mode holds about 3**(-10 (1 - lambda)) of the mass
+    # and loses all its particles.
     "10d-widths-3x": dict(dim=10, posterior_weights=[0.5, 0.5], sigmas=[0.2, 0.6]),
 }
 

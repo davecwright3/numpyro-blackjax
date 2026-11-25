@@ -41,19 +41,21 @@ _TINY = 1e-300
 def variance_diag(positions: jax.Array, grads: jax.Array) -> jax.Array:
     """Per-coordinate variance of the particles.
 
-    The textbook choice. On a multimodal target it is dominated by the distance
-    between modes, not their widths.
+    On a multimodal target it measures the distance between modes, not their
+    widths.
     """
     del grads
     return jnp.var(positions, axis=0)
 
 
 def fisher_diag(positions: jax.Array, grads: jax.Array) -> jax.Array:
-    r"""Fisher-divergence-minimising diagonal,
-    :math:`\sqrt{\operatorname{Var}[x] / \operatorname{Var}[\nabla \log \pi]}`.
+    r"""Diagonal that minimises the Fisher divergence.
 
-    Blackjax's ``fisher_score_diagonal`` estimator (Seyboldt et al.), evaluated
-    from population moments. It equals the variance for a Gaussian target.
+    The diagonal is
+    :math:`\sqrt{\operatorname{Var}[x] / \operatorname{Var}[\nabla \log \pi]}`.
+    It is Blackjax's ``fisher_score_diagonal`` estimator (Seyboldt et al.),
+    computed from population moments. For a Gaussian target with diagonal
+    covariance it equals the variance.
     """
     return fisher_score_diagonal_from_moments(
         jnp.var(positions, axis=0), jnp.var(grads, axis=0)
@@ -63,9 +65,9 @@ def fisher_diag(positions: jax.Array, grads: jax.Array) -> jax.Array:
 def score_diag(positions: jax.Array, grads: jax.Array) -> jax.Array:
     r"""Inverse score variance, :math:`1 / \operatorname{Var}[\nabla \log \pi]`.
 
-    It uses gradients only. For a Gaussian target it equals the variance. For
-    a mixture of well-separated modes it tracks the widths of the modes rather
-    than their separation.
+    It uses gradients only. For a Gaussian target with diagonal covariance it
+    equals the variance. For a mixture of well-separated modes it tracks the
+    widths of the modes rather than their separation.
     """
     del positions
     return 1.0 / jnp.maximum(jnp.var(grads, axis=0), _TINY)
@@ -101,8 +103,9 @@ class BlockMetric:
     """Dense on the named sites, a diagonal estimator on the rest.
 
     Built by :func:`block`. It needs the layout of a position to find its
-    sites in ravel order, so the mutation calls :meth:`bind` with one
-    particle (a dict keyed by site) before estimating.
+    sites in ravel order. The mutation therefore calls :meth:`bind` with one
+    particle, a dict keyed by site, before estimating. Calling an unbound
+    ``BlockMetric`` raises ``TypeError``.
     """
 
     def __init__(self, sites, diagonal: str | MetricEstimator = "fisher_diag"):
@@ -142,10 +145,10 @@ def block(sites, diagonal: str | MetricEstimator = "fisher_diag") -> BlockMetric
 
     Use it for models where a few sites are strongly correlated with each
     other, for example the parameters of one signal, and the rest are close to
-    independent. The result is that block matrix, written as a Blackjax
-    ``LowRankInverseMassMatrix`` with rank equal to the block size. Its cost
-    is ``O(dim * block size)``, so it suits models with thousands of
-    dimensions. Needs float64.
+    independent. The estimator returns a Blackjax ``LowRankInverseMassMatrix``
+    with rank equal to the block size. Its cost is ``O(dim * block size)``,
+    so it suits models with thousands of dimensions. Needs float64. Binding
+    raises ``ValueError`` if a site in ``sites`` is not in the model.
     """
     return BlockMetric(sites, diagonal)
 

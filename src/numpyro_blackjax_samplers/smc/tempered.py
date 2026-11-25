@@ -73,9 +73,10 @@ class TemperedSMC:
         Particles per run.
     metric
         Name of a metric estimator (``"fisher_diag"``, ``"variance_diag"``,
-        ``"score_diag"``, ``"dense"``) or a callable
-        ``(positions, grads) -> inverse_mass_matrix``. Ignored if ``mutation``
-        is given.
+        ``"score_diag"`` or ``"dense"``), or a callable
+        ``(positions, grads) -> inverse_mass_matrix`` such as
+        :func:`~numpyro_blackjax_samplers.geometry.block`. Ignored if
+        ``mutation`` is given.
     num_mcmc_steps
         HMC sweeps per temperature. Ignored if ``mutation`` is given.
     global_move
@@ -83,17 +84,19 @@ class TemperedSMC:
         :func:`~numpyro_blackjax_samplers.kernels.gmm_move`. The global move is
         an independence Metropolis-Hastings step with a Gaussian-mixture
         proposal fitted to the particles. It moves particles between modes and
-        so corrects mode weights, which HMC and resampling cannot. ``"auto"``
-        uses it over all sites when the model has at most 32 unconstrained
-        dimensions and leaves it off otherwise. For larger models, pass
-        ``gmm_move(sites=[...])`` with the few multimodal sites. Ignored if
-        ``mutation`` is given.
+        so corrects mode weights, which HMC and resampling cannot do.
+        ``"auto"`` uses it over all sites when the model has at most 32
+        unconstrained dimensions, and leaves it off otherwise. For a larger
+        model, pass ``gmm_move(sites=[...])`` with the few multimodal sites.
+        Ignored if ``mutation`` is given.
     mutation
-        A fully configured :class:`~numpyro_blackjax_samplers.kernels.Mutation`,
-        e.g. from :func:`~numpyro_blackjax_samplers.kernels.hmc_mutation`.
+        A :class:`~numpyro_blackjax_samplers.kernels.Mutation`, for example from
+        :func:`~numpyro_blackjax_samplers.kernels.hmc_mutation`. It replaces
+        ``metric``, ``num_mcmc_steps`` and ``global_move``.
     target_ess
-        Target effective sample size of each reweighting, as a fraction of
-        ``num_particles``. Closer to 1 means more, smaller temperature steps.
+        Target effective sample size of each reweighting, as a fraction of the
+        particles with nonzero likelihood. Must be strictly between 0 and 1.
+        Values closer to 1 give more, smaller temperature steps.
     max_steps
         Upper bound on the number of temperature steps. It also sets the
         length of the history buffers. A run that reaches it is flagged in
@@ -106,25 +109,34 @@ class TemperedSMC:
         bound peak memory.
     prior_factor_sites
         Names of factor sites that belong to the prior, not the likelihood.
+        Ignored when ``reference`` is given.
     reference
         A NumPyro model to temper *from*. The run goes from the reference
         posterior to the model's posterior, and ``log_Z`` estimates
         ``log(Z_model / Z_reference)``, a log Bayes factor. Both models must
         have the same latent sites and supports. See
-        :func:`~numpyro_blackjax_samplers.model.compile_path`. Requires
-        ``init``.
+        :func:`~numpyro_blackjax_samplers.model.compile_path`.
     reference_args, reference_kwargs
-        Arguments for the reference model; default to the model's.
+        Arguments for the reference model. They default to the model's.
     init
-        Draws from the reference posterior to start from. Pass a previous
-        run's result, or a dict of unconstrained particles with leaves
-        ``(num_particles, ...)``. If the result has one particle set per run
-        and its run count matches, each run starts from its own set, so
-        replicates stay independent.
+        Draws from the reference posterior to start from: a
+        :class:`TemperedSMCResult`, an ``MCMCResult``, a
+        ``NestedSamplingResult``, or a dict of unconstrained particles keyed
+        by site with leaves ``(num_particles, ...)``. If ``init`` has one
+        particle set per run and the run counts match, each run starts from its
+        own set, so replicates stay independent. Otherwise the sets are pooled.
+        A set of the wrong size is subsampled, or resampled with replacement if
+        it is too small.
     progress_bar
         Show a tqdm bar per run with the tempering parameter, from 0 to 1, and
         the step count. The compiled loop reports once per temperature step
         through ``jax.debug.callback``. Bars appear after compilation.
+
+    Raises
+    ------
+    ValueError
+        If only one of ``reference`` and ``init`` is given, or if
+        ``target_ess`` is not strictly between 0 and 1.
     """
 
     def __init__(
@@ -170,7 +182,11 @@ class TemperedSMC:
         self.init = init
 
     def run(self, rng_key: jax.Array, *model_args, **model_kwargs) -> TemperedSMCResult:
-        """Run the sampler, passing ``model_args`` and ``model_kwargs`` to the model."""
+        """Run the sampler, passing ``model_args`` and ``model_kwargs`` to the model.
+
+        Returns a :class:`TemperedSMCResult`. Warns if a run stops at
+        ``max_steps`` before reaching the posterior.
+        """
         compiled = _compile(self, model_args, model_kwargs)
         num_runs, num_particles = self.num_independent_runs, self.num_particles
         max_steps, batch_size = self.max_steps, self.batch_size

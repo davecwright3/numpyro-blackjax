@@ -50,7 +50,7 @@ def run_blackjax(model, rng_key, *, num_particles, num_runs, num_mcmc_steps=5,
     def params(particles, log_step_size):
         eps = jnp.exp(log_step_size)
         steps = jnp.clip(jnp.ceil((math.pi / 2) / eps), 1, 64).astype(jnp.int32)
-        # leading axis of length 1: shared by all particles
+        # a leading axis of length 1 shares each value across all particles
         return dict(
             inverse_mass_matrix=inverse_mass_matrix_from_particles(particles)[None],
             step_size=eps[None],

@@ -33,11 +33,12 @@ from numpyro_blackjax_samplers.results import MCMCResult
 
 __all__ = ["ChEES"]
 
-# With restart_outliers="frozen", a chain whose mean acceptance over the last
-# quarter of the first warmup phase is below this has not moved.
+# With restart_outliers="frozen", an outlier chain counts as frozen when its mean
+# acceptance over the last quarter of the first warmup phase is below this.
 FROZEN_ACCEPTANCE = 0.01
-# With first_phase="independent", a chain whose own step size is this many
-# times below the median is still in a much stiffer region than the others.
+# With first_phase="independent", a chain is unsettled when its own step size is
+# this many times below the median. Such a chain is in a much stiffer region than
+# the others.
 STIFF_RATIO = 10.0
 
 
@@ -45,158 +46,132 @@ class ChEES:
     """ChEES-HMC (Hoffman, Radul & Sountsov 2021) on a NumPyro model.
 
     Many chains run in lockstep. During warmup, dual averaging tunes the step
-    size to a target acceptance rate, and the trajectory length is tuned to
-    maximise the ChEES criterion across chains. Each transition uses a
-    jittered fraction of that length. Every chain does the same number of
-    leapfrog steps per transition, so vectorising the chains wastes no work,
-    unlike NUTS. Sampling then continues with the tuned parameters fixed. The
-    class wraps :func:`blackjax.chees_adaptation` and
+    size and Adam tunes the trajectory length to maximise the ChEES criterion
+    across chains. Each transition uses a jittered fraction of that length, the
+    same for every chain, so vectorising the chains wastes no work, unlike NUTS.
+    The class wraps :func:`blackjax.chees_adaptation` and
     :func:`blackjax.dynamic_hmc`.
 
-    Warmup runs in two phases. The first phase takes ``first_phase_fraction``
-    of ``num_warmup``, with at most ``first_phase_max_leapfrog_steps`` per
-    transition, and only brings the chains into the posterior. With the
-    default ``first_phase="independent"``, each chain tunes its own step size
-    and metric in this phase. The phase is extended by half its length, up to
-    ``first_phase_max_extensions`` times, while any chain is a log-density
-    outlier or has a step size more than 10x below the median. The second
-    phase then starts a fresh shared adaptation at the healthy chains' median
-    step size and mean metric. From a dispersed start, the chains in the
-    stiffest regions set a shared step size. On a 458-D pulsar-timing model
-    that step size fell to 2e-5, against 0.23 for NUTS, and the run was 173
-    posterior sds off. With the per-chain phase the step size was 0.29 and
-    the run was within 0.1 sd. ``first_phase="ensemble"`` runs Blackjax's
-    shared ChEES adaptation in the first phase too. It is cheaper on easy
-    targets, by up to ~1.7x fewer gradients per effective sample.
+    Warmup has two phases. The first, ``first_phase_fraction`` of
+    ``num_warmup``, brings the chains into the posterior. With
+    ``first_phase="independent"`` (default), each chain tunes its own step
+    size and diagonal metric, so chains in stiff regions do not force a tiny
+    step size on the rest. The phase is extended by half its length, up to
+    ``first_phase_max_extensions`` times, while any chain is an outlier or has
+    a step size more than 10 times below the median. The second phase starts a
+    shared adaptation at the non-outlier chains' median step size and, with
+    ``mass_matrix="within_chain"``, their mean metric. ``first_phase="ensemble"``
+    uses the shared adaptation in both phases. It needs up to 1.7 times fewer
+    gradients per effective sample on easy targets.
 
     Parameters
     ----------
     model
         A NumPyro model with continuous latent sites.
     num_chains
-        Chains run together; the adaptation pools them.
+        Number of chains, at least 2. The adaptation pools them.
     num_warmup, num_samples
-        Warmup transitions, and draws kept per chain after warmup.
+        Warmup transitions, and draws kept per chain. First-phase extensions
+        add transitions beyond ``num_warmup``.
     thinning
         Transitions per kept draw.
     initial_step_size
         Starting step size for dual averaging.
     learning_rate
-        Adam learning rate for the trajectory length (the paper's 0.025).
+        Adam learning rate for the trajectory length. The default is the paper's.
     target_acceptance_rate
-        Dual-averaging target for the *harmonic* mean of the chains'
-        acceptance probabilities, as in the paper. The result reports the
-        arithmetic mean, which is therefore higher, typically 0.8-0.9.
+        Dual-averaging target for the *harmonic* mean of the chains' acceptance
+        probabilities, as in the paper. The result reports the arithmetic mean,
+        which is higher. An independent first phase targets 0.8 in each chain
+        instead.
     mass_matrix
-        ``"within_chain"`` (default): a diagonal inverse mass matrix. It is
-        each chain's variance about its own mean, averaged over chains, over
-        the second half of the second warmup phase. Spread *between* chains
-        does not widen it. Blackjax's trajectory-length floor still applies,
-        for directions the diagonal metric cannot rescale.
+        One of:
 
-        ``"diagonal"``: Blackjax's estimator. It pools all chains, so it
-        includes the spread between chains. On chains split between modes 8
-        apart (sd 0.2) it was 25x too wide and cost 2-9x more gradients per
-        effective draw. On a 458-D pulsar-timing model it was up to 12,000x
-        too wide.
-
-        ``None``: identity, as in the paper.
+        - ``"within_chain"`` (default): a diagonal inverse mass matrix, each
+          chain's variance about its own mean averaged over chains, over the
+          second half of the second phase. Spread between chains does not
+          widen it. Blackjax's trajectory-length floor still applies.
+        - ``"diagonal"``: Blackjax's estimator, pooled over chains, so spread
+          between chains widens it. On chains split between two modes it was
+          25 times too wide.
+        - ``None``: identity, as in the paper.
     jitter_amount
         Fraction of the trajectory length that is jittered.
     max_leapfrog_steps
         Upper bound on leapfrog steps per transition.
     decay_rate
-        Weight of recent iterations in the moving averages of the tuned values.
+        Weight of recent iterations in the moving averages of the tuned step size
+        and trajectory length.
     first_phase_fraction
-        Share of ``num_warmup`` spent in the first warmup phase. 0 gives a
-        single Blackjax warmup.
+        Share of ``num_warmup`` in the first phase, in ``[0, 1)``. 0 gives a
+        single warmup phase.
     first_phase_max_leapfrog_steps
-        Cap on leapfrog steps per transition in the first phase. The cap keeps
-        the phase cheap if its adaptation goes wrong. With
-        ``first_phase="independent"``, each transition uses a uniform random
-        number of steps up to this cap.
+        Cap on leapfrog steps per transition in the first phase, also capped by
+        ``max_leapfrog_steps``. With ``first_phase="independent"``, each
+        transition uses a uniform random number of steps up to this cap.
     first_phase
-        ``"independent"`` (default): per-chain step size and metric in the
-        first phase, extended while chains are unsettled, as described above.
-        ``"ensemble"``: Blackjax's shared adaptation, with a fixed length.
+        ``"independent"`` or ``"ensemble"``, as described above.
     first_phase_max_extensions
-        Most extensions of an independent first phase, each half its length.
+        Most extensions of an independent first phase.
         ``result.parameters["first_phase_extensions"]`` reports how many ran.
     init
-        Where the chains start. ``"advi"`` (default) fits NumPyro's
-        ``AutoDiagonalNormal`` guide by SVI and draws the starting points from
-        it. The fit takes about 20 s on a 458-D PTA model on a GPU. The ELBO
-        keeps the guide near the bulk of the posterior, not at the mode. On a
-        4298-D PTA noise model it cut the warmup needed from 600 to 200 steps.
-        The draws are less dispersed than the posterior, so ``r_hat`` is a
-        weaker check. Any NumPyro autoguide class or instance, such as
-        ``AutoLowRankMultivariateNormal``, is fitted the same way.
+        Where the chains start:
 
-        Other choices:
-
-        - ``"uniform"``: uniform in ``(-2, 2)`` in unconstrained space,
-          NumPyro's default for NUTS.
-        - ``"prior"``: prior draws. MEADS's step-size heuristic can collapse
-          when the prior is much wider than the posterior.
-        - ``"pathfinder"``: draws from Pathfinder runs (Zhang et al. 2022)
-          started uniformly, one path per superchain or up to 8 paths. The
-          Pathfinder Gaussian sits near the posterior mode. It fixed stuck
-          chains on a 24-D hierarchical model, whose mode is in the bulk. On
-          the 4298-D PTA noise model the mode is hundreds of posterior sds
-          out in some red-noise parameters, and ChEES collapsed.
-        - draws from a previous SMC or MCMC result, or a dict of
-          unconstrained positions with leaves ``(n, ...)``.
+        - ``"advi"`` (default): draws from NumPyro's ``AutoDiagonalNormal``
+          fitted by SVI with 5000 Adam steps. The ELBO keeps the guide near the
+          bulk, not at the mode. On a 4298-D hierarchical model it cut the
+          warmup needed from 600 to 200 steps. The draws are less dispersed
+          than the posterior, so ``r_hat`` is a weaker check.
+        - any NumPyro autoguide class or instance, fitted the same way.
+        - ``"uniform"``: uniform in ``(-2, 2)`` in unconstrained space.
+        - ``"prior"``: prior draws.
+        - ``"pathfinder"``: draws from Pathfinder (Zhang et al. 2022), one path
+          per superchain or up to 8 paths. The draws sit near the mode, so avoid
+          it when the mode is far from the bulk.
+        - draws from a previous SMC or MCMC result, or a dict of unconstrained
+          positions with leaves ``(n, ...)``. They are subsampled, or
+          resampled with replacement if there are too few.
     outlier_threshold
-        Outlier cutoff, in robust standard deviations below the median log
-        density over chains. At the end of each warmup phase, chains below
-        the cutoff are flagged as outliers (see :func:`outlier_chains`). Such
-        chains are stuck far from the bulk. In one hierarchical regression, 4
-        of 32 chains sat at log density -70,000 to -355,000 against a median
-        of -529, and they dragged the shared step size down for all chains.
-        If any chain is still flagged when sampling starts, ``run`` warns.
-        ``result.parameters`` has the counts.
+        Cutoff in robust standard deviations below the median log density over
+        chains (see :func:`outlier_chains`). Chains below it at the end of a
+        warmup phase are flagged as outliers. They are stuck far from the bulk
+        and drag the shared step size down. ``run`` warns if a chain is flagged
+        when sampling starts, or was flagged after the first phase and left in
+        place. ``result.parameters`` has the counts.
     restart_outliers
-        At the end of the first warmup phase, move flagged chains onto copies
-        of random healthy chains, so the second phase tunes from healthy
-        chains only. With ``superchains``, whole superchains move. The move
-        cannot bias the draws, because sampling starts after it and the kernel
-        leaves the posterior invariant. Nothing moves unless more than half
-        the chains are healthy.
+        At the end of the first phase, move flagged chains onto copies of random
+        healthy chains, or with ``superchains``, whole superchains. The move
+        cannot bias the draws, since sampling starts after it and the kernel
+        leaves the posterior invariant. Nothing moves unless more than half the
+        chains are healthy, or when ``first_phase_fraction=0``. One of:
 
-        ``"frozen"`` (default): move only outliers that also accepted almost
-        no transition over the last quarter of the first phase, with mean
-        acceptance below ``FROZEN_ACCEPTANCE``. Such a chain has not moved.
-        It typically started where every trajectory diverges, as 2 of 32
-        chains did on a 24-D hierarchical regression, so it is no evidence of
-        a mode.
-
-        ``True``: move every outlier, including chains that move but lag far
-        behind. On a posterior with a genuine separated mode of much lower
-        density, this would remove the evidence of that mode. Needs
-        ``first_phase_fraction > 0``, or the constructor raises
-        ``ValueError``.
-
-        ``False``: move none.
-
-        With ``first_phase_fraction=0`` there is no first phase, so
-        ``"frozen"`` does nothing.
+        - ``"frozen"`` (default): move only outliers with mean acceptance below
+          ``FROZEN_ACCEPTANCE`` (0.01) over the last quarter of the unextended
+          first phase. Such a chain has not moved, so it is no evidence of a
+          mode.
+        - ``True``: move every outlier, including chains that move but lag.
+          This removes the evidence of a separated low-density mode. Needs
+          ``first_phase_fraction > 0``.
+        - ``False``: move none.
     superchains
-        Number of superchains, groups of chains that share a starting point.
-        With M = num_chains // superchains, chains ``k*M .. (k+1)*M - 1``
-        start at point k, drawn as ``init`` sets. Nested R-hat (Margossian et
-        al. 2024) needs this layout to judge convergence from many short
-        chains. Pass ``result.superchain_ids`` to ``arviz.rhat_nested``,
-        which needs at least 4 draws per chain. The default, None, starts
-        every chain at its own point.
+        Number of groups of chains that share a starting point, for nested R-hat
+        (Margossian et al. 2024). With M = num_chains // superchains, chains
+        ``k*M .. (k+1)*M - 1`` start at point k, drawn by ``init``. It must be
+        at least 2 and divide ``num_chains`` into groups of at least 2. Pass
+        ``result.superchain_ids`` to ``arviz.rhat_nested``, which needs at least
+        4 draws per chain. None (default) starts every chain at its own point.
     prior_factor_sites
         Factor sites that belong to the prior (see :func:`compile_model`).
     progress_bar
-        Show tqdm progress bars for the warmup phases and sampling. The
-        compiled loops report through ``jax.debug.callback`` about 20 times
-        per phase. The warmup phases have bars only with the default
-        ``first_phase="independent"`` and ``mass_matrix="within_chain"``.
-        Bars appear after compilation, which can take minutes on heavy
-        models.
+        Show tqdm progress bars, updated about 20 times per phase once
+        compilation ends. The first warmup phase has a bar only with
+        ``first_phase="independent"``, the second only with
+        ``mass_matrix="within_chain"``.
+
+    Raises
+    ------
+    ValueError
+        For a value outside those listed above.
     """
 
     def __init__(
@@ -262,7 +237,27 @@ class ChEES:
         self.progress_bar = progress_bar
 
     def run(self, rng_key: jax.Array, *model_args, **model_kwargs) -> MCMCResult:
-        """Warm up and sample. ``model_args`` / ``model_kwargs`` go to the model."""
+        """Warm up and sample.
+
+        Parameters
+        ----------
+        rng_key
+            JAX random key.
+        *model_args, **model_kwargs
+            Passed to the model.
+
+        Returns
+        -------
+        MCMCResult
+            The draws. ``parameters`` holds the tuned ``step_size``,
+            ``inverse_mass_matrix``, ``num_leapfrog_steps`` and
+            ``trajectory_length``, and the counts ``outliers_after_first_phase``,
+            ``restarted_chains``, ``outliers_at_sampling_start`` and
+            ``first_phase_extensions``.
+
+        Warns with a ``UserWarning`` about outlier chains, as described under
+        ``outlier_threshold``.
+        """
         compiled, logdensity_fn = compile_for_mcmc(
             self.model, model_args, model_kwargs, self.prior_factor_sites
         )
@@ -421,7 +416,7 @@ class ChEES:
             progress.close()
         positions, accept, divergent, steps = draws
         positions = unflatten_draws(positions)
-        # an independent first phase reserves room for extensions it did not run
+        # an independent first phase leaves NaN in the trace for unused extensions
         ran = jnp.isfinite(warmup_step_size)
         warmup_accept, warmup_step_size = warmup_accept[ran], warmup_step_size[ran]
         stuck = int(tuned["outliers_at_sampling_start"])

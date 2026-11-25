@@ -37,8 +37,10 @@ class NestedSamplingResult:
         the prior volumes.
     log_Z_err
         Standard deviation of the log evidence over the same simulations. It
-        measures the statistical error of one run. It does not include errors
-        from inner chains that mix too little, which bias the estimate.
+        measures the statistical error of one run. It leaves out the bias from
+        inner chains that mix too little.
+    loglikelihood
+        Log likelihood of each point.
     num_live, num_delete, num_inner_steps
         The settings used.
     num_steps
@@ -124,54 +126,53 @@ class NestedSamplingResult:
 class NestedSampling:
     """Nested sampling (Skilling 2006) of a NumPyro model.
 
-    Uses Blackjax's nested slice sampler (Yallup, Kroupa & Handley 2026,
-    arXiv:2601.23252), :func:`blackjax.nss`. Live points start as prior draws
-    in unconstrained space. Each step deletes the ``num_delete``
-    lowest-likelihood points and replaces each one by running a slice chain
-    from a surviving point, constrained to the likelihood above the deleted
-    level. The chain moves along directions drawn from the live points'
-    covariance. The chains of one step run vectorised. The run returns the
-    log evidence and weighted posterior points.
+    The class uses Blackjax's nested slice sampler, :func:`blackjax.nss` (Yallup,
+    Kroupa & Handley 2026, arXiv:2601.23252). Live points start as prior draws in
+    unconstrained space. Each step deletes the ``num_delete`` lowest-likelihood
+    points. A slice chain from a surviving point replaces each deleted point,
+    constrained to likelihoods above the deleted level. The chains move along
+    directions drawn from the covariance of the live points, and the chains of
+    one step run vectorised. The run returns the log evidence and weighted
+    posterior points.
 
     The prior and the likelihood are split as for
-    :class:`~numpyro_blackjax_samplers.TemperedSMC`: latent ``sample`` sites
-    are the prior, observed sites and factor sites the likelihood. Every prior
-    must be proper.
+    :class:`~numpyro_blackjax_samplers.TemperedSMC`. Latent ``sample`` sites
+    are the prior. Observed sites and factor sites, except those in
+    ``prior_factor_sites``, are the likelihood. Every prior must be proper.
 
-    The cost per step is ``num_delete * num_inner_steps`` slice steps, each
-    a few likelihood evaluations. The number of steps grows with the
-    information gained from prior to posterior, about
-    ``num_live * H / num_delete`` for ``H`` nats. The default
-    ``num_inner_steps`` grows with the dimension, so the cost grows at least
-    with the square of the dimension.
+    Each step costs ``num_delete * num_inner_steps`` slice steps of a few
+    likelihood evaluations each. A run takes about ``num_live * H / num_delete``
+    steps for an information gain of ``H`` nats from prior to posterior. The
+    default ``num_inner_steps`` grows with the dimension, so the cost grows at
+    least with the square of the dimension.
 
-    On the 10-dimensional two-mode targets in ``benchmarks/``, 1000 live
-    points with the defaults give a log Z scatter of 0.16 to 0.4 between runs
-    and an rms mode-weight error of 0.03 to 0.21. TemperedSMC with
-    :func:`~numpyro_blackjax_samplers.gmm_move` gives a scatter of 0.03 to
-    0.05 on the same targets. ``log_Z_err`` can be smaller than the scatter
-    between runs when the modes have different widths.
+    ``log_Z_err`` can be smaller than the scatter of ``log_Z`` between runs,
+    for example when the posterior has modes of different widths.
 
     Parameters
     ----------
     model
         A NumPyro model with continuous latent sites and proper priors.
     num_live
-        Live points.
+        Number of live points.
     num_delete
         Points deleted and replaced per step, run as parallel chains. Default
-        ``num_live // 10``. Deleting half the live points per step gave mode
-        weights 2 to 3 times further off in the benchmarks.
+        ``num_live // 10``, at least 1. It must be at least 1 and below
+        ``num_live``, or the constructor raises ``ValueError``. Deleting half
+        the live points per step gave mode weights 2 to 3 times further off on
+        10-D two-mode targets.
     num_inner_steps
         Slice steps per new point. Default ``5 * dim``, at least 10. Fewer
         steps leave the new point correlated with its start, which biases the
-        evidence upward (Blackjax's warning for ``dim > 10``).
+        evidence upward. Blackjax gives this warning for ``dim > 10``.
     dlogZ
-        Stop when the live points could raise the evidence by at most this
-        much in log: ``log(Z_dead + Z_live) - log(Z_dead) < dlogZ``. The final
-        live points are then included with their prior volume.
+        Stop when the live points could raise the log evidence by less than
+        this, ``log(Z_dead + Z_live) - log(Z_dead) < dlogZ``. The result then
+        includes the final live points with their prior volume. It must be
+        positive, or the constructor raises ``ValueError``.
     max_steps
-        Upper bound on the number of steps.
+        Upper bound on the number of steps. A run that stops there warns and
+        sets ``reached_max_steps`` in the result.
     prior_factor_sites
         Factor sites that belong to the prior (see :func:`compile_model`).
     progress_bar

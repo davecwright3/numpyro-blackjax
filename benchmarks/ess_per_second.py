@@ -24,7 +24,7 @@ import jax
 import numpy as np
 from numpyro.diagnostics import effective_sample_size
 from numpyro.infer import MCMC, NUTS
-from smc_vs_chees import ALL_TARGETS, SITES, flat, reference
+from targets import ALL_TARGETS, SITES, flat, reference
 
 from numpyro_blackjax_samplers import ChEES
 

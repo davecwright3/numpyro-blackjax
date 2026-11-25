@@ -1,15 +1,15 @@
 """The private NumPyro API this package depends on, isolated in one place.
 
-``_unconstrain_reparam`` is the substitute function NumPyro's own
-``potential_energy`` uses to evaluate a model at unconstrained values. For each
-latent site with a non-trivial support it maps the unconstrained value through
-``biject_to(support)`` and records the log-abs-det-Jacobian as an observed
-``numpyro.factor`` site named ``"_{name}_log_det"``.
+NumPyro's own ``potential_energy`` evaluates a model at unconstrained values
+by substituting ``_unconstrain_reparam``. For each latent site with a
+non-trivial support, ``_unconstrain_reparam`` maps the unconstrained value
+through ``biject_to(support)`` and records the log-abs-det-Jacobian as an
+observed ``numpyro.factor`` site named ``"_{name}_log_det"``.
 
-There is no public equivalent that exposes per-site log-probabilities with the
-Jacobian terms kept separate, which is what the prior/likelihood split needs.
-Checked against NumPyro 0.22.0 (``numpyro/infer/util.py``). If NumPyro changes
-this helper, this module is the only place to update.
+The prior and likelihood split needs per-site log-probabilities with the
+Jacobian terms kept separate, and no public NumPyro function returns them.
+This module was checked against NumPyro 0.22.0 (``numpyro/infer/util.py``).
+If NumPyro changes this helper, this module is the only place to update.
 """
 
 from numpyro.infer.util import _unconstrain_reparam as unconstrain_reparam

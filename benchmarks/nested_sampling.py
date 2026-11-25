@@ -1,10 +1,10 @@
 """NestedSampling on the multimodal benchmark targets, against their analytic log Z.
 
-For each target the script runs NestedSampling with independent seeds and
-reports, as benchmarks/global_move.py does for TemperedSMC, the error of the
-first mode's posterior weight (from 2000 resampled draws) and of log Z. It
-also reports the mean log Z error that each run reported for itself, to
-check that it matches the scatter between runs.
+For each target the script runs NestedSampling with --runs seeds. It reports
+the error of log Z and of the posterior weight of the first mode, in the same
+format as benchmarks/global_move.py. The weight comes from 2000 resampled
+draws per run. The script also prints the mean of the log_Z_err that each run
+reports, to compare with the scatter of log Z between runs.
 """
 
 import argparse

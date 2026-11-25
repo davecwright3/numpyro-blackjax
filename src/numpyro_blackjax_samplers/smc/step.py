@@ -4,23 +4,23 @@ The targets are :math:`\pi_\lambda(x) \propto p_0(x)\,L(x)^\lambda` for
 :math:`\lambda` from 0 to 1. The state holds *equally weighted* particles from
 :math:`\pi_{\lambda_{t-1}}` and their cached log likelihoods. One step:
 
-1. choose :math:`\delta` so that the effective sample size of the incremental
+1. Choose :math:`\delta` so that the effective sample size of the incremental
    weights :math:`L(x_i)^\delta` equals ``target_ess`` times the fraction of
    particles with nonzero likelihood. This needs no likelihood evaluations,
-   because the log likelihoods are cached;
-2. accumulate the evidence increment
-   :math:`\log \tfrac1N \sum_i L(x_i)^\delta`;
-3. resample;
-4. move the particles with an MCMC kernel that targets
+   because the log likelihoods are cached.
+2. Accumulate the evidence increment
+   :math:`\log \tfrac1N \sum_i L(x_i)^\delta`.
+3. Resample.
+4. Move the particles with an MCMC kernel that targets
    :math:`\pi_{\lambda_t}`, :math:`\lambda_t = \lambda_{t-1} + \delta`, tuned
    from the resampled population.
 
 ``blackjax.smc.tempered`` runs the same Feynman-Kac model in the order
 resample, move, reweight. There the move targets the *previous* temperature
-and the state is weighted. The order used here has three effects. The first
-step spends no MCMC on exact prior draws. The final particles are equally
-weighted and have been moved under the posterior. The kernel is tuned on the
-same target that it then moves the particles under.
+and the state is weighted. With the order used here, the first step spends no
+MCMC on exact prior draws, the final particles are equally weighted and have
+been moved under the posterior, and the kernel is tuned on the same target
+that it then moves the particles under.
 
 This module follows Blackjax's ``init`` and ``build_kernel`` conventions and
 does not depend on NumPyro.
@@ -109,8 +109,13 @@ def build_kernel(
         The MCMC move and its tuning rule.
     target_ess
         Target effective sample size of the incremental weights, as a fraction
-        of the number of particles. Values closer to 1 give more, smaller
-        temperature steps.
+        of the particles with nonzero likelihood. Values closer to 1 give more,
+        smaller temperature steps.
+    resampling_fn
+        A Blackjax resampling scheme ``(rng_key, weights, num_samples) ->
+        indices``.
+    root_solver
+        A Blackjax root solver, used to find the temperature increment.
     batch_size
         If positive, evaluate particles in sequential batches of this size.
     tempered_logdensity_fn
