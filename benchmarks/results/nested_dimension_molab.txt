@@ -1,0 +1,10 @@
+# benchmarks/nested_dimension.py on a molab GPU sandbox, float32, 1000 live points,
+# num_delete = 100, num_inner_steps = 5 * dim, 3 runs per dimension:
+#   python -u benchmarks/nested_dimension.py --dims 50 100 200 400 800 1600 --runs 3 --max-seconds 2400
+# Stopped by hand after 400 dimensions: 800 would take about 2 h per run.
+# The 400-d evals column overflowed int32 in the run (printed -1.74e+09); the value below
+# adds 2**32 back. NestedSampling now counts evaluations in int64.
+dim   50 inner   250: log Z err -0.003 sd 0.185 reported 0.189 | max|mean err|/sd 0.024 max|sd ratio-1| 0.014 | ESS 14819 | steps 504 | evals 4.99e+07 | 46s/run
+dim  100 inner   500: log Z err +0.059 sd 0.230 reported 0.279 | max|mean err|/sd 0.019 max|sd ratio-1| 0.014 | ESS 20823 | steps 910 | evals 1.8e+08 | 140s/run
+dim  200 inner  1000: log Z err +0.667 sd 0.557 reported 0.395 | max|mean err|/sd 0.020 max|sd ratio-1| 0.014 | ESS 24726 | steps 1706 | evals 6.78e+08 | 505s/run
+dim  400 inner  2000: log Z err +6.649 sd 0.319 reported 0.570 | max|mean err|/sd 0.018 max|sd ratio-1| 0.018 | ESS 39930 | steps 3197 | evals 2.55e+09 | 2003s/run

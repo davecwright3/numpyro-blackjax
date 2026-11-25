@@ -262,8 +262,11 @@ class NestedSampling:
         log_Z_draws = logsumexp(log_w, axis=0)
         mean_log_w = jnp.mean(log_w, axis=-1)
         info = jax.tree.map(lambda *xs: jnp.concatenate(xs), *evaluations)
+        # int64 on the host: the int32 sum overflows past about 2e9 evaluations.
         num_evaluations = int(
-            jnp.sum(info.num_expansions) + jnp.sum(info.num_shrink) + info.num_shrink.size
+            np.sum(np.asarray(info.num_expansions, dtype=np.int64))
+            + np.sum(np.asarray(info.num_shrink, dtype=np.int64))
+            + info.num_shrink.size
         )
         return NestedSamplingResult(
             positions=final.particles.position,
