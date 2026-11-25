@@ -330,6 +330,7 @@ def sample_chains(
     states: Any,
     num_samples: int,
     thinning: int,
+    progress=None,
 ) -> tuple[Any, tuple]:
     """Run all chains with a fixed kernel and keep every ``thinning``-th state.
 
@@ -337,6 +338,7 @@ def sample_chains(
     ``(num_chains, num_samples)``. The tuple holds the positions of the kept
     draws and, over the transitions behind each kept draw, the mean
     acceptance rate, a flag for any divergence and the total leapfrog steps.
+    ``progress`` is a :class:`~numpyro_blackjax_samplers._progress.Progress`.
     """
     num_chains = jax.tree.leaves(states.position)[0].shape[0]
 
@@ -346,14 +348,17 @@ def sample_chains(
         steps = jnp.ones(num_chains, jnp.int32) if steps is None else steps
         return states, (info.acceptance_rate, info.is_divergent, steps)
 
-    def draw(states, key):
+    def draw(states, xs):
+        i, key = xs
         states, (accept, divergent, steps) = jax.lax.scan(
             transition, states, jax.random.split(key, thinning)
         )
+        if progress is not None:
+            progress.steps("sampling", i, num_samples, accept=accept.mean())
         return states, (states.position, accept.mean(0), divergent.any(0), steps.sum(0))
 
     states, (positions, accept, divergent, steps) = jax.lax.scan(
-        draw, states, jax.random.split(rng_key, num_samples)
+        draw, states, (jnp.arange(num_samples), jax.random.split(rng_key, num_samples))
     )
 
     def chains_first(x):

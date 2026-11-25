@@ -19,6 +19,7 @@ from numpyro_blackjax_samplers.model import compile_model, compile_path
 from numpyro_blackjax_samplers.results import TemperedSMCResult
 from numpyro_blackjax_samplers.smc import step
 from numpyro_blackjax_samplers._init import initial_particles
+from numpyro_blackjax_samplers._progress import Progress
 
 __all__ = ["TemperedSMC"]
 
@@ -120,6 +121,10 @@ class TemperedSMC:
         ``(num_particles, ...)``. If the result has one particle set per run
         and its run count matches, each run starts from its own set, so
         replicates stay independent.
+    progress_bar
+        Show a tqdm bar per run with the tempering parameter, from 0 to 1, and
+        the step count. The compiled loop reports once per temperature step
+        through ``jax.debug.callback``. Bars appear after compilation.
     """
 
     def __init__(
@@ -140,6 +145,7 @@ class TemperedSMC:
         reference_args: tuple | None = None,
         reference_kwargs: dict | None = None,
         init: Any = None,
+        progress_bar: bool = False,
     ):
         if (reference is None) != (init is None):
             raise ValueError("reference and init must be given together.")
@@ -157,6 +163,7 @@ class TemperedSMC:
         self.num_independent_runs = num_independent_runs
         self.batch_size = batch_size
         self.prior_factor_sites = tuple(prior_factor_sites)
+        self.progress_bar = progress_bar
         self.reference = reference
         self.reference_args = reference_args
         self.reference_kwargs = reference_kwargs
@@ -193,7 +200,9 @@ class TemperedSMC:
             tempered_logdensity_fn=compiled.tempered_logdensity_fn,
         )
 
-        def run_one(rng_key, particles):
+        progress = Progress(self.progress_bar)
+
+        def run_one(rng_key, particles, run_index):
             state = step.init(
                 particles,
                 compiled.logprior_fn,
@@ -214,6 +223,10 @@ class TemperedSMC:
                 i, state, log_Z, history = carry
                 state, info = kernel(jax.random.fold_in(rng_key, i), state)
                 m = info.mutation_info
+                progress.tempering(
+                    "TemperedSMC", run_index, i, state.tempering_param,
+                    accept=jnp.mean(m.acceptance_rate),
+                )
                 record = _History(
                     state.tempering_param,
                     info.log_evidence_increment,
@@ -236,9 +249,12 @@ class TemperedSMC:
             )
             return state, log_Z, num_steps, history
 
-        state, log_Z, num_steps, history = jax.jit(jax.vmap(run_one))(
-            jax.random.split(run_key, num_runs), particles
-        )
+        try:
+            state, log_Z, num_steps, history = jax.jit(jax.vmap(run_one))(
+                jax.random.split(run_key, num_runs), particles, jnp.arange(num_runs)
+            )
+        finally:
+            progress.close()
 
         reached_max_steps = state.tempering_param < 1.0
         if bool(jnp.any(reached_max_steps)):

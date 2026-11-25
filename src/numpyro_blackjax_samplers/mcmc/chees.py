@@ -19,6 +19,7 @@ from numpyro_blackjax_samplers.mcmc._chees_warmup import (
 )
 from numpyro_blackjax_samplers.mcmc._chees_warmup import _AdaptState as WarmupAdaptState
 from numpyro_blackjax_samplers.mcmc._chees_warmup import _Info as WarmupInfo
+from numpyro_blackjax_samplers._progress import Progress
 from numpyro_blackjax_samplers.mcmc._run import (
     check_superchains,
     compile_for_mcmc,
@@ -189,6 +190,13 @@ class ChEES:
         every chain at its own point.
     prior_factor_sites
         Factor sites that belong to the prior (see :func:`compile_model`).
+    progress_bar
+        Show tqdm progress bars for the warmup phases and sampling. The
+        compiled loops report through ``jax.debug.callback`` about 20 times
+        per phase. The warmup phases have bars only with the default
+        ``first_phase="independent"`` and ``mass_matrix="within_chain"``.
+        Bars appear after compilation, which can take minutes on heavy
+        models.
     """
 
     def __init__(
@@ -215,6 +223,7 @@ class ChEES:
         restart_outliers: bool | str = "frozen",
         superchains: int | None = None,
         prior_factor_sites: tuple[str, ...] = (),
+        progress_bar: bool = False,
     ):
         self.superchain_size = check_superchains(num_chains, superchains)
         self.superchains = superchains
@@ -250,6 +259,7 @@ class ChEES:
         self.outlier_threshold = outlier_threshold
         self.restart_outliers = restart_outliers
         self.prior_factor_sites = tuple(prior_factor_sites)
+        self.progress_bar = progress_bar
 
     def run(self, rng_key: jax.Array, *model_args, **model_kwargs) -> MCMCResult:
         """Warm up and sample. ``model_args`` / ``model_kwargs`` go to the model."""
@@ -295,9 +305,13 @@ class ChEES:
         first_steps = int(self.first_phase_fraction * self.num_warmup)
         second_steps = self.num_warmup - first_steps
 
+        progress = Progress(self.progress_bar)
+
         def adapt(key, positions, num_steps, max_leapfrog_steps, step_size, initial_imm=None,
-                  initial_states=None):
+                  initial_states=None, progress=None):
             extra = {} if initial_states is None else {"initial_states": initial_states}
+            if progress is not None and within:
+                extra["progress"] = progress
             return warmup(max_leapfrog_steps, initial_imm).run(
                 key,
                 positions,
@@ -323,7 +337,7 @@ class ChEES:
                     settled = settle_chains(
                         logdensity_fn, positions, first_key, first_steps,
                         self.first_phase_max_extensions, cap, self.initial_step_size,
-                        self.outlier_threshold, STIFF_RATIO,
+                        self.outlier_threshold, STIFF_RATIO, progress,
                     )
                     states = settled["states"]
                     extensions = settled["extensions"]
@@ -372,13 +386,13 @@ class ChEES:
                 traces.append(info)
             (states, parameters), info = adapt(
                 second_key, positions, second_steps, self.max_leapfrog_steps, step_size,
-                initial_imm, carried_states,
+                initial_imm, carried_states, progress,
             )
             traces.append(info)
             outliers_final = outlier_chains(states.logdensity, self.outlier_threshold).sum()
             kernel = blackjax.dynamic_hmc(logdensity_fn, **parameters)
             _, draws = sample_chains(
-                sample_key, kernel.step, states, self.num_samples, self.thinning
+                sample_key, kernel.step, states, self.num_samples, self.thinning, progress
             )
             (num_leapfrog_steps,) = parameters["integration_steps_params"]
             tuned = {
@@ -399,9 +413,12 @@ class ChEES:
             )
             return tuned, warmup_info, draws
 
-        tuned, (warmup_accept, warmup_step_size, warmup_gradients), draws = run(
-            warmup_key, sample_key, positions
-        )
+        try:
+            tuned, (warmup_accept, warmup_step_size, warmup_gradients), draws = run(
+                warmup_key, sample_key, positions
+            )
+        finally:
+            progress.close()
         positions, accept, divergent, steps = draws
         positions = unflatten_draws(positions)
         # an independent first phase reserves room for extensions it did not run

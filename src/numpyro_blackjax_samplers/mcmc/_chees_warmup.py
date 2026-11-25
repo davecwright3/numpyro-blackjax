@@ -91,6 +91,9 @@ def independent_warmup(
     initial_step_size: float | jax.Array,
     target_acceptance_rate: float = 0.8,
     initial_inverse_mass_matrix: jax.Array | None = None,
+    progress=None,
+    progress_offset=0,
+    progress_total=None,
 ):
     """Run a separate Stan-style warmup in each chain.
 
@@ -116,7 +119,9 @@ def independent_warmup(
     per-chain step sizes ``(C,)`` and metrics ``(C, D)``. ``trace`` is laid
     out as for :func:`within_chain_chees_warmup`, with the median step size
     over chains. ``initial_step_size`` and ``initial_inverse_mass_matrix``
-    may be per chain, to continue a previous call.
+    may be per chain, to continue a previous call. ``progress`` is a
+    :class:`~numpyro_blackjax_samplers._progress.Progress`. It reports step
+    ``progress_offset + i`` of ``progress_total`` (default ``num_steps``).
     """
     num_chains, num_dim = states.position.shape
     da_init, da_update, da_final = dual_averaging()
@@ -128,7 +133,7 @@ def independent_warmup(
 
     def one_step(carry, xs):
         states, da, imm, count, mean, m2 = carry
-        key, slow, end = xs
+        i, key, slow, end = xs
         step_size = jnp.exp(da.log_x)
         keys = jax.random.split(key, num_chains + 1)
         num_leapfrog = jnp.ceil(
@@ -163,6 +168,12 @@ def independent_warmup(
         trace = WarmupTrace(
             _Info(acceptance, info.num_integration_steps), _AdaptState(jnp.median(step_size))
         )
+        if progress is not None:
+            total = progress_total or num_steps
+            progress.steps(
+                "ChEES warmup 1", progress_offset + i, total, grow_by=num_steps,
+                step_size=jnp.median(step_size), accept=jnp.mean(acceptance),
+            )
         return (states, da, imm, count, mean, m2), trace
 
     zeros = jnp.zeros((num_chains, num_dim))
@@ -178,7 +189,8 @@ def independent_warmup(
     (states, da, imm, *_), trace = jax.lax.scan(
         one_step,
         carry,
-        (jax.random.split(rng_key, num_steps), jnp.asarray(in_slow), jnp.asarray(is_end)),
+        (jnp.arange(num_steps), jax.random.split(rng_key, num_steps), jnp.asarray(in_slow),
+         jnp.asarray(is_end)),
     )
     return states, jax.vmap(da_final)(da), imm, trace
 
@@ -206,6 +218,7 @@ def settle_chains(
     initial_step_size: float,
     outlier_threshold: float,
     stiff_ratio: float,
+    progress=None,
 ):
     """Run blocks of :func:`independent_warmup` until the chains settle.
 
@@ -240,6 +253,7 @@ def settle_chains(
         states, steps, imms, tr = independent_warmup(
             logdensity_fn, states, jax.random.fold_in(rng_key, i), block,
             max_leapfrog_steps, steps, initial_inverse_mass_matrix=imms,
+            progress=progress, progress_offset=i * block, progress_total=2 * block,
         )
         acceptance = tr.info.acceptance_rate
         acc_trace = jax.lax.dynamic_update_slice(acc_trace, jnp.mean(acceptance, 1), (i * block,))
@@ -295,7 +309,7 @@ def within_chain_chees_warmup(
     """
 
     def run(rng_key, positions, step_size, optim, num_steps, *, max_sampling_steps=1000,
-            initial_states=None):
+            initial_states=None, progress=None):
         num_dim = positions.shape[1]
         fallback = (
             jnp.ones(num_dim) if initial_inverse_mass_matrix is None
@@ -338,7 +352,7 @@ def within_chain_chees_warmup(
             return _Moments(n, mean, moments.m2 + delta * delta2, m2_full)
 
         def one_step(carry, xs):
-            key, window, do_recompute = xs
+            i, key, window, do_recompute = xs
             states, adaptation_state, moments, eig_state = carry
             imm, engaged = _inverse_mass_matrix(moments, threshold, fallback)
             length = adaptation_state.trajectory_length
@@ -375,6 +389,11 @@ def within_chain_chees_warmup(
                 _Info(info.acceptance_rate, info.num_integration_steps),
                 _AdaptState(new_adaptation_state.step_size),
             )
+            if progress is not None:
+                progress.steps(
+                    "ChEES warmup 2", i, num_steps, step_size=new_adaptation_state.step_size,
+                    accept=jnp.mean(info.acceptance_rate),
+                )
             return (new_states, new_adaptation_state, new_moments, eig_state), trace
 
         if initial_states is None:
@@ -392,7 +411,7 @@ def within_chain_chees_warmup(
         (states, adaptation_state, moments, eig_state), trace = jax.lax.scan(
             one_step,
             (states, init(0, step_size), moments, eig_state),
-            (jax.random.split(rng_key, num_steps), in_window, recompute),
+            (jnp.arange(num_steps), jax.random.split(rng_key, num_steps), in_window, recompute),
         )
 
         imm, engaged = _inverse_mass_matrix(moments, threshold, fallback)

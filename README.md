@@ -61,6 +61,8 @@ result.get_samples()     # constrained draws; works with numpyro.infer.Predictiv
 result.parameters        # tuned step size, trajectory length, warmup diagnostics
 ```
 
+`progress_bar=True` on `ChEES`, `TemperedSMC` and `PersistentSMC` shows tqdm bars while the compiled program runs. The loops report to the host through `jax.debug.callback`, as NumPyro's progress bar does. The draws are the same with and without the bars.
+
 ## Quick start: tempered SMC
 
 ```python
