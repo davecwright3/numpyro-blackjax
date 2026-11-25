@@ -41,7 +41,9 @@ def test_conjugate_evidence_and_posterior():
     assert abs(float(mu.mean()) - mean) < 0.05
     assert abs(float(mu.std()) - sd) < 0.04
     samples, log_w = r.get_weighted_samples()
-    np.testing.assert_allclose(float(jax.scipy.special.logsumexp(log_w)), 0.0, atol=1e-9)
+    np.testing.assert_allclose(
+        float(jax.scipy.special.logsumexp(log_w)), 0.0, atol=1e-9
+    )
     assert samples["mu"].shape == log_w.shape
 
 

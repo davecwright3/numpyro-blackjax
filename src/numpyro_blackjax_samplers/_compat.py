@@ -14,7 +14,7 @@ If NumPyro changes this helper, this module is the only place to update.
 
 from numpyro.infer.util import _unconstrain_reparam as unconstrain_reparam
 
-__all__ = ["unconstrain_reparam", "jacobian_site_name"]
+__all__ = ["jacobian_site_name", "unconstrain_reparam"]
 
 
 def jacobian_site_name(site_name: str) -> str:

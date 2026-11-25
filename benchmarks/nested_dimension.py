@@ -34,8 +34,12 @@ p.add_argument("--dims", type=int, nargs="*", default=[2, 5, 10, 20, 50, 100, 20
 p.add_argument("--runs", type=int, default=3)
 p.add_argument("--live", type=int, default=1000)
 p.add_argument("--delete", type=int, default=None)
-p.add_argument("--inner-steps", type=int, default=None, help="default: NestedSampling's")
-p.add_argument("--inner-per-dim", type=float, default=None, help="inner steps = this * dim")
+p.add_argument(
+    "--inner-steps", type=int, default=None, help="default: NestedSampling's"
+)
+p.add_argument(
+    "--inner-per-dim", type=float, default=None, help="inner steps = this * dim"
+)
 p.add_argument("--max-seconds", type=float, default=1800.0)
 p.add_argument("--f64", action="store_true")
 a = p.parse_args()
@@ -52,7 +56,9 @@ def problem(dim):
         x = numpyro.sample("x", dist.Normal(0.0, PRIOR_SD).expand([dim]).to_event(1))
         numpyro.sample("y", dist.Normal(x, s).to_event(1), obs=y)
 
-    log_Z = float(jnp.sum(jax.scipy.stats.norm.logpdf(y, 0.0, jnp.sqrt(PRIOR_SD**2 + s**2))))
+    log_Z = float(
+        jnp.sum(jax.scipy.stats.norm.logpdf(y, 0.0, jnp.sqrt(PRIOR_SD**2 + s**2)))
+    )
     var = 1.0 / (1.0 / PRIOR_SD**2 + 1.0 / s**2)
     return model, log_Z, np.asarray(var * y / s**2), np.asarray(jnp.sqrt(var))
 
@@ -66,7 +72,10 @@ for dim in a.dims:
     for seed in range(a.runs):
         t = time.time()
         r = NestedSampling(
-            model, num_live=a.live, num_delete=a.delete, num_inner_steps=inner,
+            model,
+            num_live=a.live,
+            num_delete=a.delete,
+            num_inner_steps=inner,
             max_steps=200_000,
         ).run(jax.random.key(seed))
         x, log_w = r.get_weighted_samples()
@@ -75,13 +84,19 @@ for dim in a.dims:
         x = np.asarray(x["x"], dtype=np.float64)
         m = w @ x
         v = w @ (x - m) ** 2
-        rows.append(dict(
-            err=float(r.log_Z) - log_Z, reported=float(r.log_Z_err),
-            mean=float(np.max(np.abs(m - mean) / sd)),
-            sd=float(np.max(np.abs(np.sqrt(v) / sd - 1))),
-            steps=r.num_steps, evals=r.num_likelihood_evaluations,
-            ess=float(r.ess), capped=r.reached_max_steps, seconds=time.time() - t,
-        ))
+        rows.append(
+            dict(
+                err=float(r.log_Z) - log_Z,
+                reported=float(r.log_Z_err),
+                mean=float(np.max(np.abs(m - mean) / sd)),
+                sd=float(np.max(np.abs(np.sqrt(v) / sd - 1))),
+                steps=r.num_steps,
+                evals=r.num_likelihood_evaluations,
+                ess=float(r.ess),
+                capped=r.reached_max_steps,
+                seconds=time.time() - t,
+            )
+        )
     col = {k: np.array([row[k] for row in rows]) for k in rows[0]}
     print(
         f"dim {dim:4d} inner {r.num_inner_steps:5d}: log Z err {col['err'].mean():+.3f} "

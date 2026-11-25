@@ -15,7 +15,17 @@ CORR = 0.9
 
 
 def gaussian_covariance():
-    corr = jnp.eye(5).at[0, 1].set(CORR).at[1, 0].set(CORR).at[3, 4].set(-CORR).at[4, 3].set(-CORR)
+    corr = (
+        jnp.eye(5)
+        .at[0, 1]
+        .set(CORR)
+        .at[1, 0]
+        .set(CORR)
+        .at[3, 4]
+        .set(-CORR)
+        .at[4, 3]
+        .set(-CORR)
+    )
     return corr * jnp.outer(SCALES, SCALES)
 
 
@@ -42,7 +52,9 @@ Y = jnp.array([3, 1, 4, 1, 5, 9, 2, 6, 5, 3])
 
 
 SAMPLERS = {
-    "chees": lambda model, **kw: ChEES(model, num_chains=64, num_warmup=500, num_samples=250, **kw),
+    "chees": lambda model, **kw: ChEES(
+        model, num_chains=64, num_warmup=500, num_samples=250, **kw
+    ),
     "amclmc": lambda model, **kw: AdjustedMCLMC(
         model, num_chains=64, num_warmup=1000, num_samples=500, **kw
     ),
@@ -53,7 +65,9 @@ def check_means(result, site, true_mean, true_sd, num_sigma=5.0):
     stats = result.summary(sites=[site])[site]
     mean, n_eff = np.asarray(stats["mean"]), np.asarray(stats["n_eff"])
     assert np.all(n_eff > 100), n_eff
-    error = np.abs(mean - np.asarray(true_mean)) / (np.asarray(true_sd) / np.sqrt(n_eff))
+    error = np.abs(mean - np.asarray(true_mean)) / (
+        np.asarray(true_sd) / np.sqrt(n_eff)
+    )
     assert np.all(error < num_sigma), (mean, true_mean, n_eff)
     assert np.all(np.asarray(stats["r_hat"]) < 1.02), stats["r_hat"]
     return stats
@@ -69,7 +83,9 @@ def test_correlated_gaussian(name):
     np.testing.assert_allclose(np.asarray(stats["std"]), np.asarray(sd), rtol=0.1)
     draws = result.get_samples()["x"]
     np.testing.assert_allclose(
-        np.corrcoef(np.asarray(draws[:, 0]), np.asarray(draws[:, 1]))[0, 1], CORR, atol=0.03
+        np.corrcoef(np.asarray(draws[:, 0]), np.asarray(draws[:, 1]))[0, 1],
+        CORR,
+        atol=0.03,
     )
     assert int(result.num_divergent) == 0
 
@@ -79,14 +95,16 @@ def test_constrained_conjugate(name):
     result = SAMPLERS[name](gamma_poisson).run(jax.random.key(1), Y)
     shape, rate = 2.0 + Y.sum(), 1.0 + len(Y)
     stats = check_means(result, "lam", shape / rate, jnp.sqrt(shape) / rate)
-    np.testing.assert_allclose(float(stats["std"]), float(jnp.sqrt(shape) / rate), rtol=0.1)
+    np.testing.assert_allclose(
+        float(stats["std"]), float(jnp.sqrt(shape) / rate), rtol=0.1
+    )
     assert float(jnp.min(result.get_samples()["lam"])) > 0.0
 
 
 def test_result_api():
-    result = ChEES(gaussian, num_chains=8, num_warmup=100, num_samples=30, thinning=2).run(
-        jax.random.key(2)
-    )
+    result = ChEES(
+        gaussian, num_chains=8, num_warmup=100, num_samples=30, thinning=2
+    ).run(jax.random.key(2))
     assert isinstance(result, MCMCResult)
     assert (result.num_chains, result.num_samples) == (8, 30)
     assert result.positions["x"].shape == (8, 30, 5)
@@ -96,7 +114,9 @@ def test_result_api():
     assert result.acceptance_rate.shape == result.is_divergent.shape == (8, 30)
     assert result.warmup_acceptance_rate.shape == (100,)
     assert bool(jnp.all(result.num_integration_steps >= 2))  # two transitions per draw
-    assert {"step_size", "num_leapfrog_steps", "inverse_mass_matrix"} <= set(result.parameters)
+    assert {"step_size", "num_leapfrog_steps", "inverse_mass_matrix"} <= set(
+        result.parameters
+    )
     predictive = Predictive(gaussian, posterior_samples=flat, return_sites=["x_sum"])
     assert predictive(jax.random.key(3))["x_sum"].shape == (240,)
 
@@ -106,26 +126,32 @@ def test_init_from_results_and_into_smc():
         lam = numpyro.sample("lam", dist.Gamma(2.0, 1.0))
         numpyro.sample("y", dist.Poisson(lam), obs=y[:5])
 
-    first = ChEES(reference, num_chains=16, num_warmup=200, num_samples=64, thinning=2).run(
-        jax.random.key(4), Y
-    )
+    first = ChEES(
+        reference, num_chains=16, num_warmup=200, num_samples=64, thinning=2
+    ).run(jax.random.key(4), Y)
     # MCMC restarted from MCMC draws
-    again = ChEES(gamma_poisson, num_chains=16, num_warmup=200, num_samples=50, init=first).run(
-        jax.random.key(5), Y
-    )
+    again = ChEES(
+        gamma_poisson, num_chains=16, num_warmup=200, num_samples=50, init=first
+    ).run(jax.random.key(5), Y)
     assert again.positions["lam"].shape == (16, 50)
     # MCMC draws of the reference posterior seed a tempered path to the model:
     # log_Z is log Z(model) - log Z(reference), known in closed form here
     path = TemperedSMC(
-        gamma_poisson, reference=reference, init=first, num_particles=512, num_independent_runs=2
+        gamma_poisson,
+        reference=reference,
+        init=first,
+        num_particles=512,
+        num_independent_runs=2,
     ).run(jax.random.key(6), Y)
 
     def log_evidence(y):
         a, b = 2.0, 1.0
         post_a, post_b = a + y.sum(), b + len(y)
         return (
-            a * jnp.log(b) - jax.scipy.special.gammaln(a)
-            + jax.scipy.special.gammaln(post_a) - post_a * jnp.log(post_b)
+            a * jnp.log(b)
+            - jax.scipy.special.gammaln(a)
+            + jax.scipy.special.gammaln(post_a)
+            - post_a * jnp.log(post_b)
             - jnp.sum(jax.scipy.special.gammaln(y + 1.0))
         )
 
@@ -144,7 +170,9 @@ def test_validation():
     with pytest.raises(ValueError, match="improper"):
         ChEES(improper, num_chains=4, init="prior").run(jax.random.key(0))
     # the default start needs no prior draws
-    result = ChEES(improper, num_chains=4, num_warmup=10, num_samples=5).run(jax.random.key(0))
+    result = ChEES(improper, num_chains=4, num_warmup=10, num_samples=5).run(
+        jax.random.key(0)
+    )
     assert result.positions["x"].shape == (4, 5)
 
 

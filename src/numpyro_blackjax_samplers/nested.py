@@ -110,7 +110,8 @@ class NestedSamplingResult:
         w = np.exp(np.asarray(log_w))
         print(
             f"log Z = {float(self.log_Z):.3f} +- {float(self.log_Z_err):.3f}; "
-            f"{self.num_steps} steps, {self.num_points} points, ESS {float(self.ess):.0f}, "
+            f"{self.num_steps} steps, {self.num_points} points, "
+            f"ESS {float(self.ess):.0f}, "
             f"{self.num_likelihood_evaluations:.3g} likelihood evaluations"
         )
         print(f"{'':>20} {'mean':>10} {'sd':>10}")
@@ -205,23 +206,34 @@ class NestedSampling:
         self.prior_factor_sites = tuple(prior_factor_sites)
         self.progress_bar = progress_bar
 
-    def run(self, rng_key: jax.Array, *model_args, **model_kwargs) -> NestedSamplingResult:
+    def run(
+        self, rng_key: jax.Array, *model_args, **model_kwargs
+    ) -> NestedSamplingResult:
         """Run the sampler, passing ``model_args`` and ``model_kwargs`` to the model."""
         import blackjax
         from blackjax.ns.utils import finalise, log_weights
 
         compiled = compile_model(
-            self.model, model_args, model_kwargs, prior_factor_sites=self.prior_factor_sites
+            self.model,
+            model_args,
+            model_kwargs,
+            prior_factor_sites=self.prior_factor_sites,
         )
         num_inner_steps = (
-            max(10, 5 * compiled.dim) if self.num_inner_steps is None else self.num_inner_steps
+            max(10, 5 * compiled.dim)
+            if self.num_inner_steps is None
+            else self.num_inner_steps
         )
         algorithm = blackjax.nss(
-            compiled.logprior_fn, compiled.loglikelihood_fn, num_inner_steps,
+            compiled.logprior_fn,
+            compiled.loglikelihood_fn,
+            num_inner_steps,
             num_delete=self.num_delete,
         )
         prior_key, init_key, run_key, weight_key = jax.random.split(rng_key, 4)
-        live = jax.jit(algorithm.init)(compiled.sample_prior(prior_key, self.num_live), init_key)
+        live = jax.jit(algorithm.init)(
+            compiled.sample_prior(prior_key, self.num_live), init_key
+        )
         step = jax.jit(algorithm.step)
         log_dlogZ_stop = math.log(math.expm1(self.dlogZ))
 

@@ -12,6 +12,7 @@ import jax.numpy as jnp
 import optax
 from blackjax.adaptation.base import get_filter_adapt_info_fn
 
+from numpyro_blackjax_samplers._progress import Progress
 from numpyro_blackjax_samplers.mcmc._chees_warmup import (
     WarmupTrace,
     settle_chains,
@@ -19,7 +20,6 @@ from numpyro_blackjax_samplers.mcmc._chees_warmup import (
 )
 from numpyro_blackjax_samplers.mcmc._chees_warmup import _AdaptState as WarmupAdaptState
 from numpyro_blackjax_samplers.mcmc._chees_warmup import _Info as WarmupInfo
-from numpyro_blackjax_samplers._progress import Progress
 from numpyro_blackjax_samplers.mcmc._run import (
     check_superchains,
     compile_for_mcmc,
@@ -28,7 +28,9 @@ from numpyro_blackjax_samplers.mcmc._run import (
     sample_chains,
     starting_positions,
 )
-from numpyro_blackjax_samplers.mcmc._run import restart_outliers as restart_outlier_chains
+from numpyro_blackjax_samplers.mcmc._run import (
+    restart_outliers as restart_outlier_chains,
+)
 from numpyro_blackjax_samplers.results import MCMCResult
 
 __all__ = ["ChEES"]
@@ -263,11 +265,18 @@ class ChEES:
         )
         init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
         positions = starting_positions(
-            compiled, self.init, init_key, self.num_chains, self.superchains,
-            logdensity_fn, (self.model, model_args, model_kwargs),
+            compiled,
+            self.init,
+            init_key,
+            self.num_chains,
+            self.superchains,
+            logdensity_fn,
+            (self.model, model_args, model_kwargs),
         )
         within = self.mass_matrix == "within_chain"
-        independent = self.first_phase == "independent" and self.first_phase_fraction > 0
+        independent = (
+            self.first_phase == "independent" and self.first_phase_fraction > 0
+        )
         logdensity_fn, positions, unflatten_draws = flatten_if_needed(
             compiled, logdensity_fn, positions, force=within or independent
         )
@@ -302,8 +311,16 @@ class ChEES:
 
         progress = Progress(self.progress_bar)
 
-        def adapt(key, positions, num_steps, max_leapfrog_steps, step_size, initial_imm=None,
-                  initial_states=None, progress=None):
+        def adapt(
+            key,
+            positions,
+            num_steps,
+            max_leapfrog_steps,
+            step_size,
+            initial_imm=None,
+            initial_states=None,
+            progress=None,
+        ):
             extra = {} if initial_states is None else {"initial_states": initial_states}
             if progress is not None and within:
                 extra["progress"] = progress
@@ -330,9 +347,16 @@ class ChEES:
                 cap = min(self.first_phase_max_leapfrog_steps, self.max_leapfrog_steps)
                 if independent:
                     settled = settle_chains(
-                        logdensity_fn, positions, first_key, first_steps,
-                        self.first_phase_max_extensions, cap, self.initial_step_size,
-                        self.outlier_threshold, STIFF_RATIO, progress,
+                        logdensity_fn,
+                        positions,
+                        first_key,
+                        first_steps,
+                        self.first_phase_max_extensions,
+                        cap,
+                        self.initial_step_size,
+                        self.outlier_threshold,
+                        STIFF_RATIO,
+                        progress,
                     )
                     states = settled["states"]
                     extensions = settled["extensions"]
@@ -348,18 +372,22 @@ class ChEES:
                         first_key, positions, first_steps, cap, self.initial_step_size
                     )
                     last_acceptance = jnp.mean(
-                        info.info.acceptance_rate[-max(first_steps // 4, 1):], axis=0
+                        info.info.acceptance_rate[-max(first_steps // 4, 1) :], axis=0
                     )
                 flagged = outlier_chains(states.logdensity, self.outlier_threshold)
                 outliers_first = flagged.sum()
                 if independent:
                     # the second phase starts from the healthy chains' tuning
                     healthy = ~flagged
-                    step_size = jnp.exp(jnp.nanmedian(
-                        jnp.where(healthy, jnp.log(settled["step_sizes"]), jnp.nan)
-                    ))
+                    step_size = jnp.exp(
+                        jnp.nanmedian(
+                            jnp.where(healthy, jnp.log(settled["step_sizes"]), jnp.nan)
+                        )
+                    )
                     initial_imm = jnp.sum(
-                        jnp.where(healthy[:, None], settled["inverse_mass_matrices"], 0.0),
+                        jnp.where(
+                            healthy[:, None], settled["inverse_mass_matrices"], 0.0
+                        ),
                         axis=0,
                     ) / jnp.maximum(healthy.sum(), 1)
                 if self.restart_outliers == "frozen":
@@ -370,7 +398,9 @@ class ChEES:
                     # bit-identical. Whole states move, so their log density and
                     # gradient need no recomputing.
                     carried, restarted_mask = restart_outlier_chains(
-                        jax.random.fold_in(warmup_key, 1), carried, flagged,
+                        jax.random.fold_in(warmup_key, 1),
+                        carried,
+                        flagged,
                         self.superchain_size,
                     )
                     restarted = restarted_mask.sum()
@@ -380,14 +410,27 @@ class ChEES:
                     positions = carried
                 traces.append(info)
             (states, parameters), info = adapt(
-                second_key, positions, second_steps, self.max_leapfrog_steps, step_size,
-                initial_imm, carried_states, progress,
+                second_key,
+                positions,
+                second_steps,
+                self.max_leapfrog_steps,
+                step_size,
+                initial_imm,
+                carried_states,
+                progress,
             )
             traces.append(info)
-            outliers_final = outlier_chains(states.logdensity, self.outlier_threshold).sum()
+            outliers_final = outlier_chains(
+                states.logdensity, self.outlier_threshold
+            ).sum()
             kernel = blackjax.dynamic_hmc(logdensity_fn, **parameters)
             _, draws = sample_chains(
-                sample_key, kernel.step, states, self.num_samples, self.thinning, progress
+                sample_key,
+                kernel.step,
+                states,
+                self.num_samples,
+                self.thinning,
+                progress,
             )
             (num_leapfrog_steps,) = parameters["integration_steps_params"]
             tuned = {
@@ -401,9 +444,14 @@ class ChEES:
                 "first_phase_extensions": extensions,
             }
             warmup_info = (
-                jnp.concatenate([jnp.mean(t.info.acceptance_rate, axis=1) for t in traces]),
+                jnp.concatenate(
+                    [jnp.mean(t.info.acceptance_rate, axis=1) for t in traces]
+                ),
                 jnp.concatenate([t.adaptation_state.step_size for t in traces]),
-                sum(jnp.sum(jnp.mean(t.info.num_integration_steps, axis=1)) for t in traces)
+                sum(
+                    jnp.sum(jnp.mean(t.info.num_integration_steps, axis=1))
+                    for t in traces
+                )
                 + first_phase_gradients,
             )
             return tuned, warmup_info, draws
@@ -420,26 +468,31 @@ class ChEES:
         ran = jnp.isfinite(warmup_step_size)
         warmup_accept, warmup_step_size = warmup_accept[ran], warmup_step_size[ran]
         stuck = int(tuned["outliers_at_sampling_start"])
-        lagged = int(tuned["outliers_after_first_phase"]) - int(tuned["restarted_chains"])
+        lagged = int(tuned["outliers_after_first_phase"]) - int(
+            tuned["restarted_chains"]
+        )
         if lagged > 0 and not stuck and self.restart_outliers is not True:
             warnings.warn(
-                f"ChEES: {lagged} of {self.num_chains} chains were far behind the others "
-                "after the first warmup phase. They caught up, so the draws are not "
-                "affected, but the step size and trajectory were tuned with them and may "
-                "be inefficient (seen: 4x more leapfrog steps). Consider a longer warmup "
-                "or restart_outliers=True.",
+                f"ChEES: {lagged} of {self.num_chains} chains were far behind the "
+                "others after the first warmup phase. They caught up, so the draws are "
+                "not affected, but the step size and trajectory were tuned with them "
+                "and may be inefficient (seen: 4x more leapfrog steps). Consider a "
+                "longer warmup or restart_outliers=True.",
                 stacklevel=2,
             )
         if stuck:
             hint = (
-                "" if self.restart_outliers is True else
-                " restart_outliers=True moves such chains onto healthy ones after the "
-                "first warmup phase, unless the posterior has a genuine separated mode."
+                ""
+                if self.restart_outliers is True
+                else " restart_outliers=True moves such chains onto healthy ones after "
+                "the first warmup phase, unless the posterior has a genuine separated "
+                "mode."
             )
             warnings.warn(
                 f"ChEES: {stuck} of {self.num_chains} chains started sampling with log "
-                f"density far below the others (threshold {self.outlier_threshold} robust "
-                "sds): they are likely stuck, and the shared step size was tuned with "
+                "density far below the others (threshold "
+                f"{self.outlier_threshold} robust sds): they are likely stuck, and the "
+                "shared step size was tuned with "
                 f"them. Check r_hat / nested R-hat.{hint}",
                 stacklevel=2,
             )

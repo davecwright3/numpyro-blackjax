@@ -62,7 +62,9 @@ def check(result, y, *, moment_tol=5.0):
 
 
 @pytest.mark.parametrize("dim", [1, 10])
-@pytest.mark.parametrize("metric", ["fisher_diag", "variance_diag", "score_diag", "dense"])
+@pytest.mark.parametrize(
+    "metric", ["fisher_diag", "variance_diag", "score_diag", "dense"]
+)
 def test_moments_and_evidence(dim, metric):
     y = data(dim)
     smc = TemperedSMC(

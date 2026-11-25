@@ -69,7 +69,11 @@ def test_init_from_a_dict_and_mismatched_run_counts():
     pooled = {"mu": stage1.particles["mu"].reshape(-1, 2)}
     for init in (pooled, stage1):
         result = TemperedSMC(
-            model, reference=reference, init=init, num_particles=300, num_independent_runs=2
+            model,
+            reference=reference,
+            init=init,
+            num_particles=300,
+            num_independent_runs=2,
         ).run(jax.random.key(2), y)
         assert result.particles["mu"].shape == (2, 300, 2)
         assert bool(jnp.all(jnp.isfinite(result.log_Z)))
@@ -85,7 +89,9 @@ def test_path_densities():
         return m.logprior_fn(z) + m.loglikelihood_fn(z)
 
     np.testing.assert_allclose(path.logprior_fn(z), joint(ref), rtol=1e-12)
-    np.testing.assert_allclose(path.loglikelihood_fn(z), joint(target) - joint(ref), rtol=1e-12)
+    np.testing.assert_allclose(
+        path.loglikelihood_fn(z), joint(target) - joint(ref), rtol=1e-12
+    )
     for m in (path, target):
         for lam in (0.0, 0.37, 1.0):
             np.testing.assert_allclose(
@@ -94,7 +100,9 @@ def test_path_densities():
                 rtol=1e-12,
             )
             g = jax.grad(m.tempered_logdensity_fn)(z, lam)["mu"]
-            g_ref = jax.grad(lambda x: m.logprior_fn(x) + lam * m.loglikelihood_fn(x))(z)["mu"]
+            g_ref = jax.grad(
+                lambda x, m=m, lam=lam: m.logprior_fn(x) + lam * m.loglikelihood_fn(x)
+            )(z)["mu"]
             np.testing.assert_allclose(g, g_ref, rtol=1e-10)
     with pytest.raises(ValueError, match="init"):
         path.sample_prior(jax.random.key(0), 3)

@@ -188,8 +188,6 @@ def build_kernel(
         new_state = TemperedState(
             particles, loglikelihood, tempering_param, mutation_params
         )
-        return new_state, TemperedInfo(
-            ancestors, log_evidence_increment, mutation_info
-        )
+        return new_state, TemperedInfo(ancestors, log_evidence_increment, mutation_info)
 
     return kernel

@@ -13,7 +13,10 @@ from numpyro_blackjax_samplers.results import MCMCResult, TemperedSMCResult
 def _pools(init: Any, rng_key: jax.Array) -> list:
     """Return equally weighted unconstrained particle sets, one per source run."""
     if isinstance(init, TemperedSMCResult):
-        return [jax.tree.map(lambda x: x[r], init.particles) for r in range(init.num_runs)]
+        return [
+            jax.tree.map(lambda x, r=r: x[r], init.particles)
+            for r in range(init.num_runs)
+        ]
     if isinstance(init, MCMCResult):
         # all draws of all chains, pooled
         return [jax.tree.map(lambda x: x.reshape((-1,) + x.shape[2:]), init.positions)]
@@ -52,6 +55,8 @@ def initial_particles(init: Any, rng_key: jax.Array, num_runs: int, num_particle
             out.append(pool)
             continue
         key = jax.random.fold_in(draw_key, r)
-        idx = jax.random.choice(key, size, (num_particles,), replace=size < num_particles)
-        out.append(jax.tree.map(lambda x: x[idx], pool))
+        idx = jax.random.choice(
+            key, size, (num_particles,), replace=size < num_particles
+        )
+        out.append(jax.tree.map(lambda x, idx=idx: x[idx], pool))
     return jax.tree.map(lambda *xs: jnp.stack(xs), *out)

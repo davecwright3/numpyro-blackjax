@@ -70,9 +70,9 @@ def correlated_model(precision):
 def test_tuning_on_badly_scaled_target():
     """Scales spanning six orders of magnitude, far narrower than the prior."""
     y = jnp.array([0.5, -2.0, 300.0])
-    result = TemperedSMC(anisotropic_model, num_particles=1000, num_independent_runs=4).run(
-        jax.random.key(5), y
-    )
+    result = TemperedSMC(
+        anisotropic_model, num_particles=1000, num_independent_runs=4
+    ).run(jax.random.key(5), y)
     x = result.get_samples()["x"]
     np.testing.assert_allclose(x.std(0), SCALES, rtol=0.05)
     np.testing.assert_allclose((x.mean(0) - y) / SCALES, 0.0, atol=0.1)
@@ -121,15 +121,27 @@ def test_low_rank_metric_runs():
 
 def test_block_metric_is_dense_on_named_sites_only():
     # ravel order is sorted by site: a (2,), b (3,), c (1,)
-    cov = jnp.eye(6).at[2:5, 2:5].set(jnp.array([[1.0, 0.8, 0.5], [0.8, 1.0, 0.3], [0.5, 0.3, 1.0]]))
+    cov = (
+        jnp.eye(6)
+        .at[2:5, 2:5]
+        .set(jnp.array([[1.0, 0.8, 0.5], [0.8, 1.0, 0.3], [0.5, 0.3, 1.0]]))
+    )
     cov = cov.at[0, 1].set(0.7).at[1, 0].set(0.7)  # correlation outside the block
     x, grads = gaussian_population(jax.random.key(7), cov, num=20000)
     position = {"a": jnp.zeros(2), "b": jnp.zeros(3), "c": jnp.zeros(())}
     low_rank = geometry.block(["b"]).bind(position)(x, grads)
     assert low_rank.U.shape == (6, 3)
     sigma = jnp.diag(low_rank.sigma)
-    estimate = sigma @ (jnp.eye(6) + low_rank.U @ jnp.diag(low_rank.lam - 1.0) @ low_rank.U.T) @ sigma
-    np.testing.assert_allclose(jnp.diag(estimate), geometry.fisher_diag(x, grads).at[2:5].set(jnp.diag(estimate)[2:5]), rtol=1e-10)
+    estimate = (
+        sigma
+        @ (jnp.eye(6) + low_rank.U @ jnp.diag(low_rank.lam - 1.0) @ low_rank.U.T)
+        @ sigma
+    )
+    np.testing.assert_allclose(
+        jnp.diag(estimate),
+        geometry.fisher_diag(x, grads).at[2:5].set(jnp.diag(estimate)[2:5]),
+        rtol=1e-10,
+    )
     np.testing.assert_allclose(estimate[2:5, 2:5], cov[2:5, 2:5], atol=0.05)
     off_block = np.ones((6, 6), bool)
     off_block[2:5, 2:5] = False
@@ -143,7 +155,9 @@ def test_block_metric_runs_in_smc():
     def model():
         a = numpyro.sample("a", dist.Normal(0.0, 1.0).expand([2]).to_event(1))
         b = numpyro.sample("b", dist.Normal(0.0, 1.0).expand([2]).to_event(1))
-        numpyro.sample("y", dist.Normal(a.sum() + b, 0.2).to_event(1), obs=jnp.array([0.5, 1.0]))
+        numpyro.sample(
+            "y", dist.Normal(a.sum() + b, 0.2).to_event(1), obs=jnp.array([0.5, 1.0])
+        )
 
     result = TemperedSMC(
         model,

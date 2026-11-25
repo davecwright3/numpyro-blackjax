@@ -47,7 +47,9 @@ def test_restart_helper():
     new, restarted = restart_outliers(jax.random.key(0), positions, flagged, None)
     assert restarted.tolist() == flagged.tolist()
     assert float(new["x"][3, 0]) in {0, 1, 2, 4, 5, 6, 7}
-    np.testing.assert_array_equal(np.delete(new["x"], 3, 0), np.delete(positions["x"], 3, 0))
+    np.testing.assert_array_equal(
+        np.delete(new["x"], 3, 0), np.delete(positions["x"], 3, 0)
+    )
     # superchains of 2: the whole group restarts, at one shared healthy point
     new, restarted = restart_outliers(jax.random.key(0), positions, flagged, 2)
     assert restarted.tolist() == [0, 0, 1, 1, 0, 0, 0, 0]
@@ -65,9 +67,14 @@ def test_trapped_chains_warn_and_restart_fixes(restart):
     # shared step size collapses. They have not moved, so the default
     # restarts them too.
     model = small_hierarchical()
-    kwargs: dict[str, Any] = dict(num_chains=32, num_warmup=500, num_samples=500,
-                                  mass_matrix="diagonal", first_phase="ensemble",
-                                  init="uniform")
+    kwargs: dict[str, Any] = dict(
+        num_chains=32,
+        num_warmup=500,
+        num_samples=500,
+        mass_matrix="diagonal",
+        first_phase="ensemble",
+        init="uniform",
+    )
     with pytest.warns(UserWarning, match="started sampling"):
         bad = ChEES(model, restart_outliers=False, **kwargs).run(jax.random.key(3))
     assert int(bad.parameters["outliers_at_sampling_start"]) == 4
@@ -85,8 +92,14 @@ def test_trapped_chains_warn_and_restart_fixes(restart):
 @pytest.mark.parametrize("superchains", [None, 8])
 def test_restart_is_a_no_op_when_nothing_is_flagged(superchains):
     runs = [
-        ChEES(gaussian, num_chains=64, num_warmup=300, num_samples=50,
-              restart_outliers=restart, superchains=superchains).run(jax.random.key(0))
+        ChEES(
+            gaussian,
+            num_chains=64,
+            num_warmup=300,
+            num_samples=50,
+            restart_outliers=restart,
+            superchains=superchains,
+        ).run(jax.random.key(0))
         for restart in (False, True, "frozen")
     ]
     for run in runs[1:]:
@@ -106,8 +119,14 @@ def test_equal_modes_are_not_flagged():
         numpyro.factor("mix", mix.log_prob(x))
 
     off, on = (
-        ChEES(bimodal_direct, num_chains=64, num_warmup=300, num_samples=50, init="prior",
-              restart_outliers=restart).run(jax.random.key(1))
+        ChEES(
+            bimodal_direct,
+            num_chains=64,
+            num_warmup=300,
+            num_samples=50,
+            init="prior",
+            restart_outliers=restart,
+        ).run(jax.random.key(1))
         for restart in (False, True)
     )
     x = off.get_samples()["x"][:, 0]

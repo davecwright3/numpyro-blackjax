@@ -45,8 +45,17 @@ def _integration_steps(key, avg_num_steps):
 
 
 def ensemble_warmup(
-    logdensity_fn, states, rng_key, num_steps, avg_num_steps, target_acceptance_rate,
-    initial_imm, metric="fisher_diag", progress=None, initial_step=None, windows=True,
+    logdensity_fn,
+    states,
+    rng_key,
+    num_steps,
+    avg_num_steps,
+    target_acceptance_rate,
+    initial_imm,
+    metric="fisher_diag",
+    progress=None,
+    initial_step=None,
+    windows=True,
     label="AMCLMC warmup",
 ):
     """Tune one step size and one diagonal metric for all chains together.
@@ -82,7 +91,11 @@ def ensemble_warmup(
         keys = jax.random.split(key, num_chains)
         states, info = jax.vmap(
             lambda k, s: kernel(
-                k, s, logdensity_fn, step_size, inverse_mass_matrix=imm,
+                k,
+                s,
+                logdensity_fn,
+                step_size,
+                inverse_mass_matrix=imm,
                 integration_steps_params=(avg_num_steps,),
             )
         )(keys, states)
@@ -113,7 +126,11 @@ def ensemble_warmup(
             ok = jnp.all(jnp.isfinite(new_imm)) & jnp.all(new_imm > 0) & (n > 0)
             new_imm = jnp.where(ok, new_imm, imm)
             zero = jnp.zeros(dim)
-            return new_imm, da_init(jnp.exp(da.log_x)), (centre + mean, 0.0, zero, zero, zero, zero)
+            return (
+                new_imm,
+                da_init(jnp.exp(da.log_x)),
+                (centre + mean, 0.0, zero, zero, zero, zero),
+            )
 
         def keep(_):
             return imm, da, (centre, n, s1, s2, g1, g2)
@@ -130,18 +147,28 @@ def ensemble_warmup(
     centre = jnp.mean(states.position, axis=0)
     zero = jnp.zeros(dim)
     stats = (centre, 0.0, zero, zero, zero, zero)
-    carry = (states, initial_imm, da_init(initial_step), stats, jnp.zeros(num_chains, jnp.int32))
+    carry = (
+        states,
+        initial_imm,
+        da_init(initial_step),
+        stats,
+        jnp.zeros(num_chains, jnp.int32),
+    )
     xs = (
         jnp.arange(num_steps),
         jax.random.split(rng_key, num_steps),
         (schedule[:, 0].astype(float), schedule[:, 1]),
     )
-    (states, imm, da, _, gradients), (accept, step_sizes) = jax.lax.scan(step, carry, xs)
+    (states, imm, da, _, gradients), (accept, step_sizes) = jax.lax.scan(
+        step, carry, xs
+    )
     step_size = da_final(da)
     return states, step_size, imm, accept, step_sizes, gradients
 
 
-def trajectory_length_pilot(logdensity_fn, states, rng_key, num_steps, step_size, imm, avg):
+def trajectory_length_pilot(
+    logdensity_fn, states, rng_key, num_steps, step_size, imm, avg
+):
     """Set the trajectory length from the autocorrelation of a short pilot run.
 
     Runs all chains for ``num_steps`` transitions with mean ``avg`` integration
@@ -163,13 +190,19 @@ def trajectory_length_pilot(logdensity_fn, states, rng_key, num_steps, step_size
     def step(states, key):
         states, info = jax.vmap(
             lambda k, s: kernel(
-                k, s, logdensity_fn, step_size, inverse_mass_matrix=imm,
+                k,
+                s,
+                logdensity_fn,
+                step_size,
+                inverse_mass_matrix=imm,
                 integration_steps_params=(avg,),
             )
         )(jax.random.split(key, num_chains), states)
         return states, (states.position, info.num_integration_steps)
 
-    states, (positions, steps) = jax.lax.scan(step, states, jax.random.split(rng_key, num_steps))
+    states, (positions, steps) = jax.lax.scan(
+        step, states, jax.random.split(rng_key, num_steps)
+    )
     ess = effective_sample_size(jnp.swapaxes(positions, 0, 1))  # (dim,)
     ess_per_transition = jnp.mean(ess) / (num_chains * num_steps)
     new_avg = L_FACTOR * avg / ess_per_transition
@@ -287,16 +320,21 @@ class AdjustedMCLMC:
         )
         init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
         positions = starting_positions(
-            compiled, self.init, init_key, self.num_chains, self.superchains,
-            logdensity_fn, (self.model, model_args, model_kwargs),
+            compiled,
+            self.init,
+            init_key,
+            self.num_chains,
+            self.superchains,
+            logdensity_fn,
+            (self.model, model_args, model_kwargs),
         )
         logdensity_fn, positions, unflatten_draws = flatten_if_needed(
             compiled, logdensity_fn, positions, force=True
         )
         if positions.shape[1] < 2:
             raise ValueError(
-                "AdjustedMCLMC needs at least 2 latent dimensions: in one dimension the "
-                "unit velocity of the isokinetic dynamics can only be +1 or -1."
+                "AdjustedMCLMC needs at least 2 latent dimensions: in one dimension "
+                "the unit velocity of the isokinetic dynamics can only be +1 or -1."
             )
         avg = self.target_num_integration_steps
         progress = Progress(self.progress_bar)
@@ -320,8 +358,15 @@ class AdjustedMCLMC:
             window_steps = self.num_warmup - pilot_steps - final_steps
             keys = jax.random.split(tune_key, 3)
             states, step_size, imm, accept, step_sizes, gradients = ensemble_warmup(
-                logdensity_fn, states, keys[0], window_steps, avg,
-                self.target_acceptance_rate, initial_imm, self.metric, progress,
+                logdensity_fn,
+                states,
+                keys[0],
+                window_steps,
+                avg,
+                self.target_acceptance_rate,
+                initial_imm,
+                self.metric,
+                progress,
             )
             new_avg = jnp.asarray(avg, float)
             if self.tune_trajectory:
@@ -329,12 +374,25 @@ class AdjustedMCLMC:
                     logdensity_fn, states, keys[1], pilot_steps, step_size, imm, avg
                 )
                 # the trajectory is longer or shorter now: adapt the step size again
-                states, step_size, _, accept2, step_sizes2, final_gradients = ensemble_warmup(
-                    logdensity_fn, states, keys[2], final_steps, new_avg,
-                    self.target_acceptance_rate, imm, self.metric, progress,
-                    initial_step=step_size, windows=False, label="AMCLMC final warmup",
+                states, step_size, _, accept2, step_sizes2, final_gradients = (
+                    ensemble_warmup(
+                        logdensity_fn,
+                        states,
+                        keys[2],
+                        final_steps,
+                        new_avg,
+                        self.target_acceptance_rate,
+                        imm,
+                        self.metric,
+                        progress,
+                        initial_step=step_size,
+                        windows=False,
+                        label="AMCLMC final warmup",
+                    )
                 )
-                accept = jnp.concatenate([accept, jnp.full(pilot_steps, jnp.nan), accept2])
+                accept = jnp.concatenate(
+                    [accept, jnp.full(pilot_steps, jnp.nan), accept2]
+                )
                 step_sizes = jnp.concatenate(
                     [step_sizes, jnp.full(pilot_steps, step_sizes[-1]), step_sizes2]
                 )
@@ -348,7 +406,12 @@ class AdjustedMCLMC:
                 inverse_mass_matrix=imm,
             )
             _, draws = sample_chains(
-                sample_key, algorithm.step, states, self.num_samples, self.thinning, progress
+                sample_key,
+                algorithm.step,
+                states,
+                self.num_samples,
+                self.thinning,
+                progress,
             )
             parameters = {
                 "step_size": step_size,

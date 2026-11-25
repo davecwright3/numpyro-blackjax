@@ -14,11 +14,19 @@ from numpyro_blackjax_samplers.mcmc._run import compile_for_mcmc, starting_posit
 def points(init, n=256, superchains=None):
     compiled, logdensity = compile_for_mcmc(gaussian, (), {}, ())
     return starting_positions(
-        compiled, init, jax.random.key(0), n, superchains, logdensity, (gaussian, (), {})
+        compiled,
+        init,
+        jax.random.key(0),
+        n,
+        superchains,
+        logdensity,
+        (gaussian, (), {}),
     )["x"]
 
 
-@pytest.mark.parametrize("init", ["advi", AutoDiagonalNormal, AutoLowRankMultivariateNormal])
+@pytest.mark.parametrize(
+    "init", ["advi", AutoDiagonalNormal, AutoLowRankMultivariateNormal]
+)
 def test_svi_points_near_posterior(init):
     x = np.asarray(points(init))
     _, cov = gaussian_posterior()
@@ -51,8 +59,13 @@ def test_superchain_layout_and_needs_model():
 
 
 def test_chees_from_advi():
-    result = ChEES(small_hierarchical(), num_chains=32, num_warmup=500, num_samples=500,
-                   init="advi").run(jax.random.key(3))
+    result = ChEES(
+        small_hierarchical(),
+        num_chains=32,
+        num_warmup=500,
+        num_samples=500,
+        init="advi",
+    ).run(jax.random.key(3))
     sigma = result.get_samples()["sigma"]
     # NUTS 4 x 5000: 0.831 +- 0.030
     assert abs(float(sigma.mean()) - 0.831) < 0.01
@@ -60,6 +73,11 @@ def test_chees_from_advi():
 
 
 def test_adjusted_mclmc_accepts_svi_init():
-    result = AdjustedMCLMC(gaussian, num_chains=16, init=AutoLowRankMultivariateNormal,
-                           num_warmup=50, num_samples=10).run(jax.random.key(0))
+    result = AdjustedMCLMC(
+        gaussian,
+        num_chains=16,
+        init=AutoLowRankMultivariateNormal,
+        num_warmup=50,
+        num_samples=10,
+    ).run(jax.random.key(0))
     assert np.all(np.isfinite(np.asarray(result.get_samples()["x"])))

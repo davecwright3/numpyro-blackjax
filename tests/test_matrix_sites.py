@@ -30,6 +30,8 @@ def test_matrix_site(sampler):
     w = result.get_samples()["w"]
     assert w.shape == (64 * 200, 2, 3)
     np.testing.assert_allclose(np.asarray(w.std(0)), np.asarray(SCALES), rtol=0.1)
-    np.testing.assert_array_less(np.abs(np.asarray(w.mean(0)) / np.asarray(SCALES)), 0.1)
+    np.testing.assert_array_less(
+        np.abs(np.asarray(w.mean(0)) / np.asarray(SCALES)), 0.1
+    )
     s = result.get_samples()["s"]
     np.testing.assert_allclose(float(s.mean()), float(jnp.sqrt(2 / jnp.pi)), rtol=0.06)

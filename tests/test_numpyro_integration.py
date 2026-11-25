@@ -38,11 +38,15 @@ def test_constrained_model_matches_nuts_and_feeds_predictive():
     np.testing.assert_allclose(samples["snr"], samples["mu"] / samples["sigma"])
 
     # p has a conjugate Beta posterior
-    posterior_p = stats.beta(1 + int(SUCCESSES.sum()), 1 + int((TRIALS - SUCCESSES).sum()))
+    posterior_p = stats.beta(
+        1 + int(SUCCESSES.sum()), 1 + int((TRIALS - SUCCESSES).sum())
+    )
     np.testing.assert_allclose(samples["p"].mean(), posterior_p.mean(), atol=0.01)
     np.testing.assert_allclose(samples["p"].std(), posterior_p.std(), rtol=0.05)
 
-    mcmc = MCMC(NUTS(constrained_model), num_warmup=500, num_samples=4000, progress_bar=False)
+    mcmc = MCMC(
+        NUTS(constrained_model), num_warmup=500, num_samples=4000, progress_bar=False
+    )
     mcmc.run(jax.random.key(1), Y, TRIALS, successes=SUCCESSES)
     reference = mcmc.get_samples()
     for name in ("mu", "sigma"):

@@ -9,6 +9,8 @@ from typing import Any, NamedTuple
 import jax
 import jax.numpy as jnp
 
+from numpyro_blackjax_samplers._init import initial_particles
+from numpyro_blackjax_samplers._progress import Progress
 from numpyro_blackjax_samplers.kernels import (
     GlobalMove,
     Mutation,
@@ -18,8 +20,6 @@ from numpyro_blackjax_samplers.kernels import (
 from numpyro_blackjax_samplers.model import compile_model, compile_path
 from numpyro_blackjax_samplers.results import TemperedSMCResult
 from numpyro_blackjax_samplers.smc import step
-from numpyro_blackjax_samplers._init import initial_particles
-from numpyro_blackjax_samplers._progress import Progress
 
 __all__ = ["TemperedSMC"]
 
@@ -240,7 +240,10 @@ class TemperedSMC:
                 state, info = kernel(jax.random.fold_in(rng_key, i), state)
                 m = info.mutation_info
                 progress.tempering(
-                    "TemperedSMC", run_index, i, state.tempering_param,
+                    "TemperedSMC",
+                    run_index,
+                    i,
+                    state.tempering_param,
                     accept=jnp.mean(m.acceptance_rate),
                 )
                 record = _History(

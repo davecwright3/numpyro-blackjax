@@ -15,11 +15,11 @@ from collections.abc import Callable
 import jax
 import jax.numpy as jnp
 import numpy as np
-from blackjax.mcmc.metrics import LowRankInverseMassMatrix
 from blackjax.adaptation.metric_estimators import (
     fisher_score_diagonal_from_moments,
     fisher_score_low_rank,
 )
+from blackjax.mcmc.metrics import LowRankInverseMassMatrix
 
 __all__ = [
     "METRIC_ESTIMATORS",
@@ -124,15 +124,23 @@ class BlockMetric:
             offset += size
         index = np.asarray(index, dtype=int)
 
-        def estimator(positions: jax.Array, grads: jax.Array) -> LowRankInverseMassMatrix:
+        def estimator(
+            positions: jax.Array, grads: jax.Array
+        ) -> LowRankInverseMassMatrix:
             variances = self.diagonal(positions, grads)
             block_ = dense(positions[:, index], grads[:, index])
             block_sd = jnp.sqrt(jnp.diag(block_))
             sigma = jnp.sqrt(variances).at[index].set(block_sd)
             correlation = block_ / jnp.outer(block_sd, block_sd)
             lam, vectors = jnp.linalg.eigh(correlation)
-            U = jnp.zeros((positions.shape[1], index.size), positions.dtype).at[index].set(vectors)
-            return LowRankInverseMassMatrix(sigma=sigma, U=U, lam=jnp.maximum(lam, _TINY))
+            U = (
+                jnp.zeros((positions.shape[1], index.size), positions.dtype)
+                .at[index]
+                .set(vectors)
+            )
+            return LowRankInverseMassMatrix(
+                sigma=sigma, U=U, lam=jnp.maximum(lam, _TINY)
+            )
 
         return estimator
 

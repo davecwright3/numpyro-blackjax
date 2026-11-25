@@ -34,7 +34,10 @@ def compile_for_mcmc(
 
 
 def flatten_if_needed(
-    compiled: CompiledModel, logdensity_fn: Callable, positions: Any, force: bool = False
+    compiled: CompiledModel,
+    logdensity_fn: Callable,
+    positions: Any,
+    force: bool = False,
 ):
     """Flatten positions to one vector per chain when Blackjax needs it.
 
@@ -75,7 +78,9 @@ def outlier_chains(logdensity: jax.Array, threshold: float) -> jax.Array:
     finite = jnp.isfinite(logdensity)
     median = jnp.nanmedian(jnp.where(finite, logdensity, jnp.nan))
     scale = jnp.maximum(
-        1.4826 * jnp.nanmedian(jnp.abs(jnp.where(finite, logdensity, jnp.nan) - median)), 1.0
+        1.4826
+        * jnp.nanmedian(jnp.abs(jnp.where(finite, logdensity, jnp.nan) - median)),
+        1.0,
     )
     return ~finite | (logdensity < median - threshold * scale)
 
@@ -104,9 +109,7 @@ def restart_outliers(
     if superchain_size is not None:
         sources = jnp.repeat(sources, superchain_size)
     new = jax.tree.map(
-        lambda x: jnp.where(
-            restart.reshape((n,) + (1,) * (x.ndim - 1)), x[sources], x
-        ),
+        lambda x: jnp.where(restart.reshape((n,) + (1,) * (x.ndim - 1)), x[sources], x),
         positions,
     )
     return new, restart
@@ -169,8 +172,12 @@ def pathfinder_positions(
     def one_path(args):
         key, x0 = args
         state, _ = pathfinder.approximate(
-            key, flat_logdensity, x0, num_samples=PATHFINDER_ELBO_SAMPLES,
-            maxiter=PATHFINDER_MAXITER, batch_size=PATHFINDER_BATCH,
+            key,
+            flat_logdensity,
+            x0,
+            num_samples=PATHFINDER_ELBO_SAMPLES,
+            maxiter=PATHFINDER_MAXITER,
+            batch_size=PATHFINDER_BATCH,
             ftol=PATHFINDER_FTOL,
         )
         return state
@@ -178,7 +185,8 @@ def pathfinder_positions(
     @jax.jit
     def run(path_key, draw_key, flat_starts):
         states = jax.lax.map(
-            one_path, (jax.random.split(path_key, num_paths), flat_starts),
+            one_path,
+            (jax.random.split(path_key, num_paths), flat_starts),
             batch_size=PATHFINDER_BATCH,
         )
         path = jnp.arange(num_points) % num_paths
@@ -234,20 +242,33 @@ def svi_positions(
     fit_key, draw_key = jax.random.split(rng_key)
     svi = SVI(model, guide, optax.adam(SVI_LEARNING_RATE), Trace_ELBO(SVI_PARTICLES))
     params = svi.run(
-        fit_key, SVI_STEPS, *model_args, progress_bar=False, stable_update=True,
+        fit_key,
+        SVI_STEPS,
+        *model_args,
+        progress_bar=False,
+        stable_update=True,
         **model_kwargs,
     ).params
     latent = list(compiled.prototype)
 
     def unconstrain(values):
-        return unconstrain_fn(model, model_args, model_kwargs, {k: values[k] for k in latent})
+        return unconstrain_fn(
+            model, model_args, model_kwargs, {k: values[k] for k in latent}
+        )
 
     draws = guide.sample_posterior(draw_key, params, sample_shape=(num_points,))
     x = jax.vmap(unconstrain)({k: draws[k] for k in latent})
     center = unconstrain(guide.median(params))
     ok = jnp.isfinite(jax.vmap(logdensity_fn)(x))
-    ok &= jnp.all(jnp.stack([jnp.all(jnp.isfinite(v.reshape(num_points, -1)), 1)
-                             for v in jax.tree.leaves(x)]), 0)
+    ok &= jnp.all(
+        jnp.stack(
+            [
+                jnp.all(jnp.isfinite(v.reshape(num_points, -1)), 1)
+                for v in jax.tree.leaves(x)
+            ]
+        ),
+        0,
+    )
     return jax.tree.map(
         lambda v, c: jnp.where(ok.reshape((-1,) + (1,) * (v.ndim - 1)), v, c), x, center
     )
@@ -259,7 +280,9 @@ def _is_svi_init(init: Any) -> bool:
 
     if isinstance(init, str):
         return init == "advi"
-    return isinstance(init, AutoGuide) or (isinstance(init, type) and issubclass(init, AutoGuide))
+    return isinstance(init, AutoGuide) or (
+        isinstance(init, type) and issubclass(init, AutoGuide)
+    )
 
 
 def starting_positions(
@@ -300,11 +323,16 @@ def starting_positions(
         return jax.tree.map(lambda x: jnp.repeat(x, size, axis=0), points)
     if isinstance(init, str) and init == "pathfinder":
         return pathfinder_positions(
-            compiled, logdensity_fn, rng_key, num_chains,
+            compiled,
+            logdensity_fn,
+            rng_key,
+            num_chains,
             min(num_chains, PATHFINDER_MAX_PATHS),
         )
     if _is_svi_init(init):
-        return svi_positions(model_call, init, compiled, logdensity_fn, rng_key, num_chains)
+        return svi_positions(
+            model_call, init, compiled, logdensity_fn, rng_key, num_chains
+        )
     if isinstance(init, str):
         if init == "uniform":
             leaves, treedef = jax.tree.flatten(compiled.prototype)
@@ -313,13 +341,14 @@ def starting_positions(
                 jax.random.uniform(
                     k, (num_chains,) + jnp.shape(x), jnp.result_type(x), -2.0, 2.0
                 )
-                for k, x in zip(keys, leaves)
+                for k, x in zip(keys, leaves, strict=True)
             ]
             return jax.tree.unflatten(treedef, draws)
         if init == "prior":
             return compiled.sample_prior(rng_key, num_chains)
         raise ValueError(
-            f"init must be 'uniform', 'prior', 'pathfinder', 'advi', a NumPyro autoguide, a result or a dict; got {init!r}."
+            "init must be 'uniform', 'prior', 'pathfinder', 'advi', a NumPyro "
+            f"autoguide, a result or a dict; got {init!r}."
         )
     return jax.tree.map(lambda x: x[0], initial_particles(init, rng_key, 1, num_chains))
 

@@ -24,8 +24,17 @@ from blackjax.smc.tuning.from_particles import inverse_mass_matrix_from_particle
 from numpyro_blackjax_samplers import compile_model
 
 
-def run_blackjax(model, rng_key, *, num_particles, num_runs, num_mcmc_steps=5,
-                 target_ess=0.9, max_steps=500, target_acceptance=0.8):
+def run_blackjax(
+    model,
+    rng_key,
+    *,
+    num_particles,
+    num_runs,
+    num_mcmc_steps=5,
+    target_ess=0.9,
+    max_steps=500,
+    target_acceptance=0.8,
+):
     compiled = compile_model(model)
     prior_key, run_key = jax.random.split(rng_key)
     particles = compiled.sample_prior(prior_key, num_runs * num_particles)
@@ -33,9 +42,16 @@ def run_blackjax(model, rng_key, *, num_particles, num_runs, num_mcmc_steps=5,
         lambda x: x.reshape((num_runs, num_particles) + x.shape[1:]), particles
     )
 
-    def hmc_step(key, state, logdensity, inverse_mass_matrix, step_size, num_integration_steps):
+    def hmc_step(
+        key, state, logdensity, inverse_mass_matrix, step_size, num_integration_steps
+    ):
         return blackjax.hmc.build_kernel()(
-            key, state, logdensity, step_size, inverse_mass_matrix, num_integration_steps
+            key,
+            state,
+            logdensity,
+            step_size,
+            inverse_mass_matrix,
+            num_integration_steps,
         )
 
     kernel = adaptive_tempered.build_kernel(

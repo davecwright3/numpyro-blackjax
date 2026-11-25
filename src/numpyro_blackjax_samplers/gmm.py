@@ -27,9 +27,9 @@ class GMM(NamedTuple):
 
 def make_gmm(log_weights, means, cholesky) -> GMM:
     eye = jnp.eye(means.shape[-1], dtype=means.dtype)
-    inverse = jax.vmap(
-        lambda L: jax.scipy.linalg.solve_triangular(L, eye, lower=True)
-    )(cholesky)
+    inverse = jax.vmap(lambda L: jax.scipy.linalg.solve_triangular(L, eye, lower=True))(
+        cholesky
+    )
     return GMM(log_weights, means, cholesky, inverse)
 
 
@@ -127,12 +127,13 @@ def fit_gmm(
     """
     if covariance not in ("full", "diag"):
         raise ValueError("covariance must be 'full' or 'diag'.")
-    n, m = x.shape
     dtype = x.dtype
     pop_mean = jnp.mean(x, 0)
     pop_var = jnp.maximum(jnp.var(x, 0), _TINY)
     pop_cov = (
-        jnp.atleast_2d(jnp.cov(x, rowvar=False)) if covariance == "full" else jnp.diag(pop_var)
+        jnp.atleast_2d(jnp.cov(x, rowvar=False))
+        if covariance == "full"
+        else jnp.diag(pop_var)
     )
     jitter = jnp.diag(regularization * pop_var + _TINY)
 
@@ -144,7 +145,9 @@ def fit_gmm(
         if covariance == "full":
             cov = jnp.einsum("nk,kni,knj->kij", resp, diff, diff) / safe[:, None, None]
         else:
-            cov = jax.vmap(jnp.diag)(jnp.einsum("nk,kni->ki", resp, diff**2) / safe[:, None])
+            cov = jax.vmap(jnp.diag)(
+                jnp.einsum("nk,kni->ki", resp, diff**2) / safe[:, None]
+            )
         empty = nk < 1.0
         means = jnp.where(empty[:, None], pop_mean, means)
         cov = jnp.where(empty[:, None, None], pop_cov, cov) + jitter

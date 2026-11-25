@@ -12,8 +12,8 @@ import jax
 jax.config.update("jax_enable_x64", True)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 
-import numpy as np  # noqa: E402
-from mixtures import Mixture  # noqa: E402
+import numpy as np
+from mixtures import Mixture
 
 TARGETS = {
     "2d-equal": dict(dim=2, posterior_weights=[0.5, 0.5]),

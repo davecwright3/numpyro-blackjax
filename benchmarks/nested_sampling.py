@@ -31,7 +31,10 @@ for name in a.targets:
     xs, log_Z, reported, evals, steps = [], [], [], [], []
     for seed in range(a.runs):
         r = NestedSampling(
-            mix.model, num_live=a.live, num_delete=a.delete, num_inner_steps=a.inner_steps
+            mix.model,
+            num_live=a.live,
+            num_delete=a.delete,
+            num_inner_steps=a.inner_steps,
         ).run(jax.random.key(seed))
         xs.append(np.asarray(r.get_samples(jax.random.key(10_000 + seed), 2000)["x"]))
         log_Z.append(float(r.log_Z))

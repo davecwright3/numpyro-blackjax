@@ -85,7 +85,9 @@ def case(request):
 
 def test_split_sums_to_negative_potential(case):
     model, args, compiled = case
-    potential_fn = initialize_model(jax.random.key(1), model, model_args=args).potential_fn
+    potential_fn = initialize_model(
+        jax.random.key(1), model, model_args=args
+    ).potential_fn
     for z in random_positions(compiled, 8):
         total = compiled.logprior_fn(z) + compiled.loglikelihood_fn(z)
         np.testing.assert_allclose(total, -potential_fn(z), rtol=1e-12, atol=1e-12)
@@ -172,8 +174,13 @@ def test_sample_prior_matches_the_prior():
     positions = compiled.sample_prior(jax.random.key(3), 4000)
     assert positions["a"].shape == (4000,)
     samples = compiled.constrain(positions)
-    assert stats.kstest(np.asarray(samples["a"]), stats.uniform(-2.0, 7.0).cdf).pvalue > 1e-3
-    assert stats.kstest(np.asarray(samples["b"]), stats.beta(2.0, 3.0).cdf).pvalue > 1e-3
+    assert (
+        stats.kstest(np.asarray(samples["a"]), stats.uniform(-2.0, 7.0).cdf).pvalue
+        > 1e-3
+    )
+    assert (
+        stats.kstest(np.asarray(samples["b"]), stats.beta(2.0, 3.0).cdf).pvalue > 1e-3
+    )
 
 
 def test_sample_prior_with_dependent_support():
@@ -229,7 +236,7 @@ def test_discrete_latent_raises():
         k = numpyro.sample("k", dist.Bernoulli(0.3))
         numpyro.sample("y", dist.Normal(k, 1.0), obs=0.2)
 
-    with pytest.raises(Exception, match="[Dd]iscrete|enumerat|funsor"):
+    with pytest.raises(Exception, match=r"[Dd]iscrete|enumerat|funsor"):
         compile_model(model)
 
 

@@ -32,16 +32,23 @@ def grads_of(r, extra_per_sweep=0):
 
 for name in a.targets:
     mix = target(name)
-    print(f"== {name}: weights {mix.posterior_weights.round(3)}, log Z {mix.log_Z:.3f}", flush=True)
+    print(
+        f"== {name}: weights {mix.posterior_weights.round(3)}, log Z {mix.log_Z:.3f}",
+        flush=True,
+    )
     for s in a.samplers:
         t = time.time()
         if s == "blackjax":
-            x, log_Z, n, grads = run_blackjax(mix.model, jax.random.key(0), num_particles=N, num_runs=R)
+            x, log_Z, n, grads = run_blackjax(
+                mix.model, jax.random.key(0), num_particles=N, num_runs=R
+            )
             row = summarise(mix, x["x"], log_Z, grads)
             row["steps"] = float(np.mean(n))
         else:
             gm = "auto" if s.endswith("+gmm") else None
-            r = TemperedSMC(mix.model, num_particles=N, num_independent_runs=R, global_move=gm).run(jax.random.key(0))
+            r = TemperedSMC(
+                mix.model, num_particles=N, num_independent_runs=R, global_move=gm
+            ).run(jax.random.key(0))
             x = r.particles["x"]
             row = summarise(mix, x, r.log_Z, grads_of(r, 1 if gm else 0))
             row["steps"] = float(np.mean(r.num_steps))

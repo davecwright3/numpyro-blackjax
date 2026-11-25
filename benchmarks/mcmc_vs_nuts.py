@@ -33,9 +33,24 @@ jax.config.update("jax_enable_x64", True)
 
 def correlated_gaussian():
     scales = jnp.array([0.05, 0.3, 1.0, 3.0, 10.0])
-    corr = jnp.eye(5).at[0, 1].set(0.9).at[1, 0].set(0.9).at[3, 4].set(-0.9).at[4, 3].set(-0.9)
+    corr = (
+        jnp.eye(5)
+        .at[0, 1]
+        .set(0.9)
+        .at[1, 0]
+        .set(0.9)
+        .at[3, 4]
+        .set(-0.9)
+        .at[4, 3]
+        .set(-0.9)
+    )
     x = numpyro.sample("x", dist.Normal(0.0, 100.0).expand([5]).to_event(1))
-    numpyro.factor("target", dist.MultivariateNormal(jnp.zeros(5), corr * jnp.outer(scales, scales)).log_prob(x))
+    numpyro.factor(
+        "target",
+        dist.MultivariateNormal(
+            jnp.zeros(5), corr * jnp.outer(scales, scales)
+        ).log_prob(x),
+    )
 
 
 SCHOOLS_Y = jnp.array([28.0, 8.0, -3.0, 7.0, -1.0, 1.0, 18.0, 12.0])
@@ -47,7 +62,9 @@ def eight_schools():
     tau = numpyro.sample("tau", dist.HalfCauchy(5.0))
     with numpyro.plate("J", 8):
         theta_tilde = numpyro.sample("theta_tilde", dist.Normal(0.0, 1.0))
-        numpyro.sample("y", dist.Normal(mu + tau * theta_tilde, SCHOOLS_SIGMA), obs=SCHOOLS_Y)
+        numpyro.sample(
+            "y", dist.Normal(mu + tau * theta_tilde, SCHOOLS_SIGMA), obs=SCHOOLS_Y
+        )
 
 
 def _logistic_data(n=2000, d=25, seed=0):
@@ -64,8 +81,12 @@ LOGISTIC_X, LOGISTIC_Y = _logistic_data()
 
 def logistic_regression():
     alpha = numpyro.sample("alpha", dist.Normal(0.0, 5.0))
-    beta = numpyro.sample("beta", dist.Normal(0.0, 1.0).expand([LOGISTIC_X.shape[1]]).to_event(1))
-    numpyro.sample("y", dist.Bernoulli(logits=alpha + LOGISTIC_X @ beta), obs=LOGISTIC_Y)
+    beta = numpyro.sample(
+        "beta", dist.Normal(0.0, 1.0).expand([LOGISTIC_X.shape[1]]).to_event(1)
+    )
+    numpyro.sample(
+        "y", dist.Bernoulli(logits=alpha + LOGISTIC_X @ beta), obs=LOGISTIC_Y
+    )
 
 
 def _hier_data(groups=200, per_group=20, seed=1):
@@ -87,7 +108,9 @@ def hierarchical_regression():
     sigma = numpyro.sample("sigma", dist.HalfNormal(2.0))
     with numpyro.plate("groups", 200):
         z = numpyro.sample("z", dist.Normal(0.0, 1.0))
-    numpyro.sample("y", dist.Normal(mu + tau * z[HIER_G] + b * HIER_X, sigma), obs=HIER_Y)
+    numpyro.sample(
+        "y", dist.Normal(mu + tau * z[HIER_G] + b * HIER_X, sigma), obs=HIER_Y
+    )
 
 
 TARGETS = {
@@ -103,13 +126,20 @@ TARGETS = {
 
 def min_ess(samples_by_chain):
     return min(
-        float(np.min(effective_sample_size(np.asarray(v)))) for v in samples_by_chain.values()
+        float(np.min(effective_sample_size(np.asarray(v))))
+        for v in samples_by_chain.values()
     )
 
 
 def run_nuts(model, key, chains, warmup, samples):
-    mcmc = MCMC(NUTS(model), num_warmup=warmup, num_samples=samples, num_chains=chains,
-                chain_method="sequential", progress_bar=False)
+    mcmc = MCMC(
+        NUTS(model),
+        num_warmup=warmup,
+        num_samples=samples,
+        num_chains=chains,
+        chain_method="sequential",
+        progress_bar=False,
+    )
     t = time.perf_counter()
     mcmc.run(key, extra_fields=("num_steps",))
     jax.block_until_ready(mcmc.get_samples())
@@ -124,7 +154,7 @@ def run_ours(sampler, model, key):
     jax.block_until_ready(result.positions)
     seconds = time.perf_counter() - t
     samples = result.get_samples(group_by_chain=True)
-    samples = {k: v for k, v in samples.items()}
+    samples = dict(samples.items())
     return samples, float(result.num_integration_steps.sum()), seconds, result
 
 
@@ -136,35 +166,62 @@ def main():
     p.add_argument("--seeds", type=int, default=2)
     a = p.parse_args()
     print(f"device {jax.devices()[0].platform}")
-    print(f"{'target':22s} {'sampler':10s} {'min ESS':>8s} {'grads/ESS':>10s} {'seconds':>8s} "
-          f"{'ESS/s':>8s} {'max|dmean|/sd':>14s}  notes")
+    print(
+        f"{'target':22s} {'sampler':10s} {'min ESS':>8s} {'grads/ESS':>10s} {'seconds':>8s} "
+        f"{'ESS/s':>8s} {'max|dmean|/sd':>14s}  notes"
+    )
     for name in a.targets:
         model = TARGETS[name]
         for seed in range(a.seeds):
             key = jax.random.key(seed)
             nuts, g, s = run_nuts(model, key, chains=4, warmup=1000, samples=1000)
             ess = min_ess(nuts)
-            sites = [k for k in nuts]
-            ref_mean = {k: np.asarray(v).reshape((-1,) + v.shape[2:]).mean(0) for k, v in nuts.items()}
-            ref_sd = {k: np.asarray(v).reshape((-1,) + v.shape[2:]).std(0) for k, v in nuts.items()}
-            print(f"{name:22s} {'NUTS x4':10s} {ess:8.0f} {g / ess:10.1f} {s:8.1f} {ess / s:8.0f} {'-':>14s}", flush=True)
+            sites = list(nuts)
+            ref_mean = {
+                k: np.asarray(v).reshape((-1,) + v.shape[2:]).mean(0)
+                for k, v in nuts.items()
+            }
+            ref_sd = {
+                k: np.asarray(v).reshape((-1,) + v.shape[2:]).std(0)
+                for k, v in nuts.items()
+            }
+            print(
+                f"{name:22s} {'NUTS x4':10s} {ess:8.0f} {g / ess:10.1f} {s:8.1f} {ess / s:8.0f} {'-':>14s}",
+                flush=True,
+            )
             samplers = {
-                f"ChEES x{a.chees_chains}": lambda m: ChEES(m, num_chains=a.chees_chains, num_warmup=1000, num_samples=1000),
+                f"ChEES x{a.chees_chains}": lambda m: ChEES(
+                    m, num_chains=a.chees_chains, num_warmup=1000, num_samples=1000
+                ),
             }
             if a.amclmc:
                 samplers[f"AMCLMC x{a.chees_chains}"] = lambda m: AdjustedMCLMC(
-                    m, num_chains=a.chees_chains, num_warmup=1000, num_samples=1000)
+                    m, num_chains=a.chees_chains, num_warmup=1000, num_samples=1000
+                )
             for label, sampler in samplers.items():
                 samples, g, s, result = run_ours(sampler, model, key)
                 ess = min_ess({k: samples[k] for k in sites})
                 diff = max(
-                    float(np.max(np.abs(np.asarray(samples[k]).reshape((-1,) + samples[k].shape[2:]).mean(0) - ref_mean[k]) / ref_sd[k]))
+                    float(
+                        np.max(
+                            np.abs(
+                                np.asarray(samples[k])
+                                .reshape((-1,) + samples[k].shape[2:])
+                                .mean(0)
+                                - ref_mean[k]
+                            )
+                            / ref_sd[k]
+                        )
+                    )
                     for k in sites
                 )
                 notes = f"acc {float(result.acceptance_rate.mean()):.2f}, div {int(result.num_divergent)}"
                 if "num_leapfrog_steps" in result.parameters:
                     notes += f", L {float(result.parameters['num_leapfrog_steps']):.1f}"
-                print(f"{name:22s} {label:10s} {ess:8.0f} {g / ess:10.1f} {s:8.1f} {ess / s:8.0f} {diff:14.3f}  {notes}", flush=True)
+                print(
+                    f"{name:22s} {label:10s} {ess:8.0f} {g / ess:10.1f} {s:8.1f} {ess / s:8.0f} {diff:14.3f}  {notes}",
+                    flush=True,
+                )
 
 
 if __name__ == "__main__":

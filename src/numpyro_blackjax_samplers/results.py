@@ -108,8 +108,6 @@ class TemperedSMCResult:
         return self._constrain(particles)
 
 
-
-
 @dataclasses.dataclass(frozen=True)
 class MCMCResult:
     """Output of the ensemble MCMC samplers.
@@ -225,5 +223,3 @@ class MCMCResult:
             samples = {k: samples[k] for k in sites}
         print_summary(samples, prob=prob, group_by_chain=True)
         print(f"Number of divergences: {int(self.num_divergent)}")
-
-

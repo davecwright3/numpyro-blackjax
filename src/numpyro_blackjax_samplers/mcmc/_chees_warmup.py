@@ -75,7 +75,9 @@ def _covariance_block(moments, num_chains):
 
     The block's m2 / (count - 1) equals the covariance."""
     dof = num_chains * jnp.maximum(moments.count - 1.0, 1.0)
-    return MomentBlock(count=dof + 1.0, mean=jnp.zeros(moments.m2.shape[1]), m2=moments.m2_full)
+    return MomentBlock(
+        count=dof + 1.0, mean=jnp.zeros(moments.m2.shape[1]), m2=moments.m2_full
+    )
 
 
 def _slow_window_ends(num_steps: int) -> list[int]:
@@ -150,7 +152,9 @@ def independent_warmup(
         states, info = jax.vmap(
             lambda k, s, e, m, n: kernel(k, s, logdensity_fn, e, m, n)
         )(keys[:-1], states, step_size, imm, num_leapfrog)
-        acceptance = jnp.where(jnp.isfinite(info.acceptance_rate), info.acceptance_rate, 0.0)
+        acceptance = jnp.where(
+            jnp.isfinite(info.acceptance_rate), info.acceptance_rate, 0.0
+        )
         da = jax.vmap(da_update)(da, target_acceptance_rate - acceptance)
         # per-chain Welford over the current slow window
         x = states.position
@@ -162,7 +166,9 @@ def independent_warmup(
         # restart the window and dual averaging. Stan restarts dual averaging
         # around 10x the current step size.
         n = count
-        new_imm = (n / (n + 5.0)) * m2 / jnp.maximum(n - 1.0, 1.0) + 1e-3 * (5.0 / (n + 5.0))
+        new_imm = (n / (n + 5.0)) * m2 / jnp.maximum(n - 1.0, 1.0) + 1e-3 * (
+            5.0 / (n + 5.0)
+        )
         imm = jnp.where(end, new_imm, imm)
         da = jax.tree.map(
             lambda fresh, old: jnp.where(end, fresh, old),
@@ -171,24 +177,34 @@ def independent_warmup(
         )
         zero = jnp.zeros_like(mean)
         count, mean, m2 = (
-            jnp.where(end, 0.0, count), jnp.where(end, zero, mean), jnp.where(end, zero, m2)
+            jnp.where(end, 0.0, count),
+            jnp.where(end, zero, mean),
+            jnp.where(end, zero, m2),
         )
         trace = WarmupTrace(
-            _Info(acceptance, info.num_integration_steps), _AdaptState(jnp.median(step_size))
+            _Info(acceptance, info.num_integration_steps),
+            _AdaptState(jnp.median(step_size)),
         )
         if progress is not None:
             total = progress_total or num_steps
             progress.steps(
-                "ChEES warmup 1", progress_offset + i, total, grow_by=num_steps,
-                step_size=jnp.median(step_size), accept=jnp.mean(acceptance),
+                "ChEES warmup 1",
+                progress_offset + i,
+                total,
+                grow_by=num_steps,
+                step_size=jnp.median(step_size),
+                accept=jnp.mean(acceptance),
             )
         return (states, da, imm, count, mean, m2), trace
 
     zeros = jnp.zeros((num_chains, num_dim))
     carry = (
         states,
-        jax.vmap(da_init)(jnp.broadcast_to(jnp.asarray(initial_step_size, float), (num_chains,))),
-        jnp.ones((num_chains, num_dim)) if initial_inverse_mass_matrix is None
+        jax.vmap(da_init)(
+            jnp.broadcast_to(jnp.asarray(initial_step_size, float), (num_chains,))
+        ),
+        jnp.ones((num_chains, num_dim))
+        if initial_inverse_mass_matrix is None
         else jnp.broadcast_to(initial_inverse_mass_matrix, (num_chains, num_dim)),
         jnp.zeros(()),
         zeros,
@@ -197,8 +213,12 @@ def independent_warmup(
     (states, da, imm, *_), trace = jax.lax.scan(
         one_step,
         carry,
-        (jnp.arange(num_steps), jax.random.split(rng_key, num_steps), jnp.asarray(in_slow),
-         jnp.asarray(is_end)),
+        (
+            jnp.arange(num_steps),
+            jax.random.split(rng_key, num_steps),
+            jnp.asarray(in_slow),
+            jnp.asarray(is_end),
+        ),
     )
     return states, jax.vmap(da_final)(da), imm, trace
 
@@ -253,24 +273,43 @@ def settle_chains(
 
     def cond(carry):
         i, states, steps = carry[:3]
-        unsettled = unsettled_chains(states.logdensity, steps, outlier_threshold, stiff_ratio)
+        unsettled = unsettled_chains(
+            states.logdensity, steps, outlier_threshold, stiff_ratio
+        )
         return (i < 2) | ((i < max_blocks) & unsettled.any())
 
     def body(carry):
         i, states, steps, imms, grads, _, acc_trace, step_trace = carry
         states, steps, imms, tr = independent_warmup(
-            logdensity_fn, states, jax.random.fold_in(rng_key, i), block,
-            max_leapfrog_steps, steps, initial_inverse_mass_matrix=imms,
-            progress=progress, progress_offset=i * block, progress_total=2 * block,
+            logdensity_fn,
+            states,
+            jax.random.fold_in(rng_key, i),
+            block,
+            max_leapfrog_steps,
+            steps,
+            initial_inverse_mass_matrix=imms,
+            progress=progress,
+            progress_offset=i * block,
+            progress_total=2 * block,
         )
         acceptance = tr.info.acceptance_rate
-        acc_trace = jax.lax.dynamic_update_slice(acc_trace, jnp.mean(acceptance, 1), (i * block,))
+        acc_trace = jax.lax.dynamic_update_slice(
+            acc_trace, jnp.mean(acceptance, 1), (i * block,)
+        )
         step_trace = jax.lax.dynamic_update_slice(
             step_trace, tr.adaptation_state.step_size, (i * block,)
         )
         grads = grads + jnp.sum(tr.info.num_integration_steps, 0)
-        return (i + 1, states, steps, imms, grads, jnp.mean(acceptance[-tail:], 0),
-                acc_trace, step_trace)
+        return (
+            i + 1,
+            states,
+            steps,
+            imms,
+            grads,
+            jnp.mean(acceptance[-tail:], 0),
+            acc_trace,
+            step_trace,
+        )
 
     nan_trace = jnp.full((max_blocks * block,), jnp.nan)
     carry = (
@@ -287,9 +326,14 @@ def settle_chains(
         cond, body, carry
     )
     return {
-        "states": states, "step_sizes": steps, "inverse_mass_matrices": imms,
-        "extensions": i - 2, "gradients": grads, "last_acceptance": last_acc,
-        "acceptance": acc_trace, "step_size": step_trace,
+        "states": states,
+        "step_sizes": steps,
+        "inverse_mass_matrices": imms,
+        "extensions": i - 2,
+        "gradients": grads,
+        "last_acceptance": last_acc,
+        "acceptance": acc_trace,
+        "step_size": step_trace,
     }
 
 
@@ -305,7 +349,7 @@ def within_chain_chees_warmup(
     length_floor: bool = True,
     initial_inverse_mass_matrix: jax.Array | None = None,
 ):
-    """Drop-in for ``blackjax.chees_adaptation(..., mass_matrix_estimation="diagonal")``.
+    """Replacement for Blackjax's ``chees_adaptation`` with a diagonal metric.
 
     The diagonal inverse mass matrix is each chain's variance about its own
     mean, averaged over chains, over the steps after the first
@@ -326,27 +370,47 @@ def within_chain_chees_warmup(
     :class:`~numpyro_blackjax_samplers._progress.Progress`.
     """
 
-    def run(rng_key, positions, step_size, optim, num_steps, *, max_sampling_steps=1000,
-            initial_states=None, progress=None):
+    def run(
+        rng_key,
+        positions,
+        step_size,
+        optim,
+        num_steps,
+        *,
+        max_sampling_steps=1000,
+        initial_states=None,
+        progress=None,
+    ):
         num_dim = positions.shape[1]
         fallback = (
-            jnp.ones(num_dim) if initial_inverse_mass_matrix is None
+            jnp.ones(num_dim)
+            if initial_inverse_mass_matrix is None
             else jnp.asarray(initial_inverse_mass_matrix)
         )
         next_random_arg_fn = lambda i: i + 1
         max_bits = np.ceil(np.log2(num_steps + max_sampling_steps))
 
         def jitter_gn(i):
-            return dynamic_hmc.halton_sequence(i, max_bits) * jitter_amount + (1.0 - jitter_amount)
+            return dynamic_hmc.halton_sequence(i, max_bits) * jitter_amount + (
+                1.0 - jitter_amount
+            )
 
         def integration_steps_fn(random_generator_arg, num_leapfrog_steps):
-            return jnp.asarray(jnp.ceil(jitter_gn(random_generator_arg) * num_leapfrog_steps), dtype=int)
+            return jnp.asarray(
+                jnp.ceil(jitter_gn(random_generator_arg) * num_leapfrog_steps),
+                dtype=int,
+            )
 
         step_fn = dynamic_hmc.build_kernel(
-            next_random_arg_fn=next_random_arg_fn, integration_steps_fn=integration_steps_fn
+            next_random_arg_fn=next_random_arg_fn,
+            integration_steps_fn=integration_steps_fn,
         )
         init, update = bj.base(
-            jitter_gn, next_random_arg_fn, optim, target_acceptance_rate, decay_rate,
+            jitter_gn,
+            next_random_arg_fn,
+            optim,
+            target_acceptance_rate,
+            decay_rate,
             max_leapfrog_steps,
         )
         window_start = int(mass_matrix_window_fraction * num_steps)
@@ -354,7 +418,8 @@ def within_chain_chees_warmup(
         # MIN_DRAWS_PER_CHAIN draws per chain.
         threshold = max(
             MIN_DRAWS_PER_CHAIN,
-            int(np.ceil(bj._mass_matrix_engagement_threshold(num_dim) / num_chains)) + 1,
+            int(np.ceil(bj._mass_matrix_engagement_threshold(num_dim) / num_chains))
+            + 1,
         )
         in_window = jnp.arange(num_steps) >= window_start
         recompute = (jnp.arange(num_steps) % bj._LENGTH_FLOOR_RECOMPUTE_INTERVAL) == 0
@@ -376,7 +441,11 @@ def within_chain_chees_warmup(
             length = adaptation_state.trajectory_length
             if length_floor:
                 length, _ = bj._apply_length_floor(
-                    length, eig_state.lambda_max, engaged, True, max_leapfrog_steps,
+                    length,
+                    eig_state.lambda_max,
+                    engaged,
+                    True,
+                    max_leapfrog_steps,
                     adaptation_state.step_size,
                 )
             step = partial(
@@ -388,11 +457,19 @@ def within_chain_chees_warmup(
             )
             new_states, info = jax.vmap(step)(jax.random.split(key, num_chains), states)
             new_adaptation_state = update(
-                adaptation_state, info.proposal.position, info.proposal.momentum,
-                states.position, info.acceptance_rate, info.is_divergent, imm,
+                adaptation_state,
+                info.proposal.position,
+                info.proposal.momentum,
+                states.position,
+                info.acceptance_rate,
+                info.is_divergent,
+                imm,
             )
             new_moments = jax.lax.cond(
-                window, lambda m: accumulate(m, new_states.position), lambda m: m, moments
+                window,
+                lambda m: accumulate(m, new_states.position),
+                lambda m: m,
+                moments,
             )
             if length_floor:
                 eig_state = jax.lax.cond(
@@ -409,27 +486,41 @@ def within_chain_chees_warmup(
             )
             if progress is not None:
                 progress.steps(
-                    "ChEES warmup 2", i, num_steps, step_size=new_adaptation_state.step_size,
+                    "ChEES warmup 2",
+                    i,
+                    num_steps,
+                    step_size=new_adaptation_state.step_size,
                     accept=jnp.mean(info.acceptance_rate),
                 )
             return (new_states, new_adaptation_state, new_moments, eig_state), trace
 
         if initial_states is None:
-            states = jax.vmap(lambda p: dynamic_hmc.init(p, logdensity_fn, 0))(positions)
+            states = jax.vmap(lambda p: dynamic_hmc.init(p, logdensity_fn, 0))(
+                positions
+            )
         else:  # reuse the log density and gradient, with no extra copy of the gradient
             states = dynamic_hmc.DynamicHMCState(
-                initial_states.position, initial_states.logdensity,
-                initial_states.logdensity_grad, jnp.zeros(positions.shape[0], int),
+                initial_states.position,
+                initial_states.logdensity,
+                initial_states.logdensity_grad,
+                jnp.zeros(positions.shape[0], int),
             )
         moments = _Moments(
-            jnp.zeros(()), jnp.zeros((num_chains, num_dim)), jnp.zeros((num_chains, num_dim)),
+            jnp.zeros(()),
+            jnp.zeros((num_chains, num_dim)),
+            jnp.zeros((num_chains, num_dim)),
             jnp.zeros((num_dim, num_dim)) if length_floor else None,
         )
         eig_state = bj._eig_state_init(num_dim) if length_floor else None
         (states, adaptation_state, moments, eig_state), trace = jax.lax.scan(
             one_step,
             (states, init(0, step_size), moments, eig_state),
-            (jnp.arange(num_steps), jax.random.split(rng_key, num_steps), in_window, recompute),
+            (
+                jnp.arange(num_steps),
+                jax.random.split(rng_key, num_steps),
+                in_window,
+                recompute,
+            ),
         )
 
         imm, engaged = _inverse_mass_matrix(moments, threshold, fallback)
@@ -437,11 +528,18 @@ def within_chain_chees_warmup(
         length_ma = jnp.exp(adaptation_state.log_trajectory_length_moving_average)
         if length_floor:
             final_eig = bj._recompute_eig_state(
-                _covariance_block(moments, num_chains), imm, eig_state,
+                _covariance_block(moments, num_chains),
+                imm,
+                eig_state,
                 num_iterations=bj._LENGTH_FLOOR_FINAL_POWER_ITERATIONS,
             )
             length_ma, _ = bj._apply_length_floor(
-                length_ma, final_eig.lambda_max, engaged, True, max_leapfrog_steps, step_size_ma
+                length_ma,
+                final_eig.lambda_max,
+                engaged,
+                True,
+                max_leapfrog_steps,
+                step_size_ma,
             )
         parameters = {
             "step_size": step_size_ma,

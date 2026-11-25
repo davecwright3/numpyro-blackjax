@@ -77,9 +77,7 @@ def map_particles(fn: Callable, batch_size: int) -> Callable:
     ``batch_size``, to bound peak memory. Otherwise ``fn`` is ``vmap``-ed.
     """
     if batch_size > 0:
-        return lambda *args: jax.lax.map(
-            lambda a: fn(*a), args, batch_size=batch_size
-        )
+        return lambda *args: jax.lax.map(lambda a: fn(*a), args, batch_size=batch_size)
     return jax.vmap(fn)
 
 
@@ -307,7 +305,9 @@ def hmc_mutation(
         if previous is None:
             return estimate
         ok = all_finite(estimate)
-        return jax.tree.map(lambda new, old: jnp.where(ok, new, old), estimate, previous)
+        return jax.tree.map(
+            lambda new, old: jnp.where(ok, new, old), estimate, previous
+        )
 
     def halves(tree):
         half = jax.tree.leaves(tree)[0].shape[0] // 2
@@ -345,7 +345,8 @@ def hmc_mutation(
         )
         floor = global_move.weight_floor
         log_weights = jnp.log(
-            (1.0 - floor) * jnp.exp(gmm.log_weights) + floor / global_move.num_components
+            (1.0 - floor) * jnp.exp(gmm.log_weights)
+            + floor / global_move.num_components
         )
         return scale_gmm(
             gmm._replace(log_weights=log_weights), global_move.covariance_scale
@@ -415,7 +416,9 @@ def hmc_mutation(
             log_step_size=jnp.asarray(math.log(step_size), flat.dtype),
         )
 
-    def apply(rng_key, particles, logdensity_fn, params: HMCParams, batch_size: int = 0):
+    def apply(
+        rng_key, particles, logdensity_fn, params: HMCParams, batch_size: int = 0
+    ):
         states = init_states(particles, logdensity_fn, batch_size)
         inverse_mass_matrix = estimate_metric(states, params.inverse_mass_matrix)
         num_particles = states.logdensity.shape[0]
@@ -503,7 +506,9 @@ def hmc_mutation(
             return (states, log_step_size), info
 
         (states, log_step_size), info = jax.lax.scan(
-            sweep, (states, params.log_step_size), jax.random.split(rng_key, num_mcmc_steps)
+            sweep,
+            (states, params.log_step_size),
+            jax.random.split(rng_key, num_mcmc_steps),
         )
         return states.position, HMCParams(inverse_mass_matrix, log_step_size), info
 

@@ -54,12 +54,17 @@ class Progress:
             if grow_by and step + 1 > bar.total:
                 bar.total = -(-(step + 1) // grow_by) * grow_by
             bar.n = step + 1
-            bar.set_postfix({n: f"{float(v):.3g}" for n, v in zip(names, values)}, refresh=False)
+            bar.set_postfix(
+                {n: f"{float(v):.3g}" for n, v in zip(names, values, strict=True)},
+                refresh=False,
+            )
             bar.refresh()
 
         report = (step % every == 0) | ((step + 1) % total == 0)
         jax.lax.cond(
-            report, lambda: jax.debug.callback(host, step, *stats.values()), lambda: None
+            report,
+            lambda: jax.debug.callback(host, step, *stats.values()),
+            lambda: None,
         )
 
     def tempering(self, label, run, step, tempering_param, **stats):
@@ -70,12 +75,15 @@ class Progress:
 
         def host(run, step, lam, *values):
             bar = self._bar(
-                f"{label} run {int(run)}", 100,
-                bar_format="{desc}: lambda {percentage:3.0f}%|{bar}| {elapsed}{postfix}",
+                f"{label} run {int(run)}",
+                100,
+                bar_format=(
+                    "{desc}: lambda {percentage:3.0f}%|{bar}| {elapsed}{postfix}"
+                ),
             )
             bar.n = min(int(100 * float(lam)), 100)
             postfix = {"step": int(step) + 1, "lambda": f"{float(lam):.2g}"} | {
-                n: f"{float(v):.3g}" for n, v in zip(names, values)
+                n: f"{float(v):.3g}" for n, v in zip(names, values, strict=True)
             }
             bar.set_postfix(postfix, refresh=False)
             bar.refresh()

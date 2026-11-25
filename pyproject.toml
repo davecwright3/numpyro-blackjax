@@ -78,6 +78,8 @@ target-version = "py313"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "PIE", "NPY", "RUF"]
 ignore = [
+    "C408",    # dict(a=1) calls are fine
+    "RUF005",  # [*a, b] vs a + [b] is a matter of taste
     "E731",    # lambda assignments are idiomatic in JAX code
     "RUF001",  # Greek letters and symbols in strings
     "RUF002",
@@ -85,4 +87,9 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"benchmarks/*" = ["E501"]
+# Scripts: long table-formatting lines, closures called inside the loop that defines
+# them, and imports after jax.config.update.
+"benchmarks/*" = ["E501", "B023", "E402"]
+# Research scripts kept as they ran; lint them for errors only.
+"examples/pta/*" = ["E501", "B", "C4", "SIM", "RUF"]
+"examples/pta/notebooks/*" = ["E501", "B", "C4", "SIM", "RUF", "F841"]

@@ -29,7 +29,9 @@ def test_chunked_matches_vmapped(monkeypatch):
         "sigma": jax.random.normal(jax.random.key(2), (n,)),
     }
     got = compiled.constrain(positions)
-    want = constrain_fn(regression, (x, y), {}, positions, return_deterministic=True, batch_ndims=1)
+    want = constrain_fn(
+        regression, (x, y), {}, positions, return_deterministic=True, batch_ndims=1
+    )
     assert set(got) == {"beta", "sigma", "beta_norm"}
     for k in want:
         np.testing.assert_allclose(got[k], want[k], rtol=1e-12)

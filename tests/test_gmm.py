@@ -14,7 +14,10 @@ def two_blobs(n=3000, weight=0.7):
     which = jax.random.uniform(k1, (n,)) < weight
     a = jnp.array([3.0, 0.0, 1.0]) + 0.3 * jax.random.normal(k2, (n, 3))
     cov = jnp.array([[1.0, 0.8, 0.0], [0.8, 1.0, 0.0], [0.0, 0.0, 0.5]])
-    b = jnp.array([-3.0, 1.0, 0.0]) + jax.random.normal(k3, (n, 3)) @ jnp.linalg.cholesky(cov).T
+    b = (
+        jnp.array([-3.0, 1.0, 0.0])
+        + jax.random.normal(k3, (n, 3)) @ jnp.linalg.cholesky(cov).T
+    )
     return jnp.where(which[:, None], a, b), weight, cov
 
 
@@ -41,7 +44,9 @@ def test_extra_components_are_harmless():
 def test_logpdf_is_normalised_and_matches_samples():
     x, _, _ = two_blobs(n=500)
     gmm = scale_gmm(fit_gmm(jax.random.key(3), x[:, :2], 2), 1.3)
-    draws = jax.vmap(lambda k: gmm_sample(k, gmm))(jax.random.split(jax.random.key(4), 20000))
+    draws = jax.vmap(lambda k: gmm_sample(k, gmm))(
+        jax.random.split(jax.random.key(4), 20000)
+    )
     # importance check: E_q[1] = 1 under a broad Gaussian reference
     ref_sd = 6.0
     y = ref_sd * jax.random.normal(jax.random.key(5), (200000, 2))

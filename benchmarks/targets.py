@@ -13,7 +13,8 @@ jax.config.update("jax_enable_x64", True)
 def flat(samples):
     """Flatten constrained draws keyed by site into an (n, p) array, sites sorted by name."""
     return np.concatenate(
-        [np.asarray(v).reshape(v.shape[0], -1) for _, v in sorted(samples.items())], axis=1
+        [np.asarray(v).reshape(v.shape[0], -1) for _, v in sorted(samples.items())],
+        axis=1,
     )
 
 
@@ -52,12 +53,18 @@ def reference(model, name, path):
 
     cache = dict(np.load(path)) if path and os.path.exists(path) else {}
     if f"{name}/mean" not in cache:
-        ref, _, _ = run_nuts(model, jax.random.key(1000), chains=4, warmup=1000, samples=5000)
+        ref, _, _ = run_nuts(
+            model, jax.random.key(1000), chains=4, warmup=1000, samples=5000
+        )
         cache[f"{name}/sites"] = np.array(sorted(ref))
-        xr = flat({k: np.asarray(v).reshape((-1,) + v.shape[2:]) for k, v in ref.items()})
+        xr = flat(
+            {k: np.asarray(v).reshape((-1,) + v.shape[2:]) for k, v in ref.items()}
+        )
         cache[f"{name}/mean"], cache[f"{name}/sd"] = xr.mean(0), xr.std(0)
         if path:
             np.savez(path, **cache)
     SITES[:] = [str(s) for s in cache[f"{name}/sites"]]
     return cache[f"{name}/mean"], cache[f"{name}/sd"]
+
+
 SITES: list[str] = []

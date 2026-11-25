@@ -45,7 +45,11 @@ def test_needs_logdensity():
 def test_chees_from_pathfinder():
     # the seed whose uniform start leaves 4 chains stuck (tests/test_outliers.py)
     result = ChEES(
-        small_hierarchical(), num_chains=32, num_warmup=500, num_samples=500, init="pathfinder"
+        small_hierarchical(),
+        num_chains=32,
+        num_warmup=500,
+        num_samples=500,
+        init="pathfinder",
     ).run(jax.random.key(3))
     assert int(result.parameters["outliers_after_first_phase"]) == 0
     sigma = result.get_samples()["sigma"]
