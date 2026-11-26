@@ -158,10 +158,8 @@ def pathfinder_positions(
     mass matrix from settled chains."""
     from blackjax.vi import pathfinder
 
-    if logdensity_fn is None:
-        raise ValueError("init='pathfinder' needs the log density.")
     start_key, path_key, draw_key = jax.random.split(rng_key, 3)
-    starts = starting_positions(compiled, "uniform", start_key, num_paths)
+    starts = _direct_positions(compiled, "uniform", start_key, num_paths)
     _, unravel = ravel_pytree(compiled.prototype)
     flat_starts = ravel_particles(starts)
 
@@ -303,53 +301,53 @@ def starting_positions(
     autoguides need ``logdensity_fn`` and ``model_call``, or this function
     raises ``ValueError``.
     """
-    if isinstance(init, str) and init == "pathfinder" and logdensity_fn is None:
+    is_pathfinder = isinstance(init, str) and init == "pathfinder"
+    if is_pathfinder and logdensity_fn is None:
         raise ValueError("init='pathfinder' needs the log density.")
     if _is_svi_init(init) and (model_call is None or logdensity_fn is None):
         raise ValueError(f"init={init!r} needs the model and its log density.")
-    if superchains is not None:
-        size = num_chains // superchains
-        if isinstance(init, str) and init == "pathfinder":
-            points = pathfinder_positions(
-                compiled, logdensity_fn, rng_key, superchains, superchains
-            )
-        elif _is_svi_init(init):
-            points = svi_positions(
-                model_call, init, compiled, logdensity_fn, rng_key, superchains
-            )
-        else:
-            points = starting_positions(compiled, init, rng_key, superchains)
-        return jax.tree.map(lambda x: jnp.repeat(x, size, axis=0), points)
-    if isinstance(init, str) and init == "pathfinder":
-        return pathfinder_positions(
-            compiled,
-            logdensity_fn,
-            rng_key,
-            num_chains,
-            min(num_chains, PATHFINDER_MAX_PATHS),
+    num_points = num_chains if superchains is None else superchains
+    if is_pathfinder:
+        num_paths = (
+            min(num_chains, PATHFINDER_MAX_PATHS)
+            if superchains is None
+            else superchains
         )
-    if _is_svi_init(init):
-        return svi_positions(
-            model_call, init, compiled, logdensity_fn, rng_key, num_chains
+        points = pathfinder_positions(
+            compiled, logdensity_fn, rng_key, num_points, num_paths
         )
+    elif _is_svi_init(init):
+        points = svi_positions(
+            model_call, init, compiled, logdensity_fn, rng_key, num_points
+        )
+    else:
+        points = _direct_positions(compiled, init, rng_key, num_points)
+    if superchains is None:
+        return points
+    size = num_chains // superchains
+    return jax.tree.map(lambda x: jnp.repeat(x, size, axis=0), points)
+
+
+def _direct_positions(compiled: CompiledModel, init: Any, rng_key, num_points: int):
+    """``num_points`` positions for the choices that need no fit."""
     if isinstance(init, str):
         if init == "uniform":
             leaves, treedef = jax.tree.flatten(compiled.prototype)
             keys = jax.random.split(rng_key, len(leaves))
             draws = [
                 jax.random.uniform(
-                    k, (num_chains,) + jnp.shape(x), jnp.result_type(x), -2.0, 2.0
+                    k, (num_points,) + jnp.shape(x), jnp.result_type(x), -2.0, 2.0
                 )
                 for k, x in zip(keys, leaves, strict=True)
             ]
             return jax.tree.unflatten(treedef, draws)
         if init == "prior":
-            return compiled.sample_prior(rng_key, num_chains)
+            return compiled.sample_prior(rng_key, num_points)
         raise ValueError(
             "init must be 'uniform', 'prior', 'pathfinder', 'advi', a NumPyro "
             f"autoguide, a result or a dict; got {init!r}."
         )
-    return jax.tree.map(lambda x: x[0], initial_particles(init, rng_key, 1, num_chains))
+    return jax.tree.map(lambda x: x[0], initial_particles(init, rng_key, 1, num_points))
 
 
 def sample_chains(
