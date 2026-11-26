@@ -122,12 +122,12 @@ def test_histories_and_final_state():
     assert result.get_samples(run=1)["mu"].shape == (500, 5)
     for r in range(3):
         n = int(result.num_steps[r])
-        schedule = result.tempering_schedule[r]
+        schedule = result.history.tempering_schedule[r]
         assert schedule[n - 1] == 1.0
         assert jnp.all(jnp.diff(schedule[:n]) > 0.0)
         assert jnp.all(jnp.isnan(schedule[n:]))
         np.testing.assert_allclose(
-            jnp.sum(result.log_Z_increments[r, :n]), result.log_Z[r], rtol=1e-12
+            jnp.sum(result.history.log_Z_increments[r, :n]), result.log_Z[r], rtol=1e-12
         )
         # final particles are distinct: they were moved at lambda = 1
         assert len(np.unique(np.asarray(result.particles["mu"][r, :, 0]))) > 450
@@ -153,7 +153,7 @@ def test_max_steps_warns_and_flags():
         result = smc.run(jax.random.key(6), y)
     assert bool(result.reached_max_steps[0])
     assert int(result.num_steps[0]) == 3
-    assert float(result.tempering_schedule[0, 2]) < 1.0
+    assert float(result.history.tempering_schedule[0, 2]) < 1.0
 
 
 def test_invalid_target_ess():

@@ -4,36 +4,24 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from jax.scipy.special import logsumexp
 
-__all__ = ["MCMCResult", "TemperedSMCResult"]
+__all__ = ["MCMCResult", "TemperedSMCHistory", "TemperedSMCResult"]
 
 
-@dataclasses.dataclass(frozen=True)
-class TemperedSMCResult:
-    """Output of :meth:`TemperedSMC.run`.
+class TemperedSMCHistory(NamedTuple):
+    """Per-step diagnostics of :class:`TemperedSMC` runs.
 
-    Every array has a leading axis of length ``num_independent_runs``.
-    Per-step histories have a second axis of length ``max_steps`` and are
-    padded (NaN for floats, 0 for integers) beyond ``num_steps``.
+    Each array has shape ``(num_runs, max_steps)`` and is padded beyond
+    ``num_steps`` (NaN for floats, 0 for integers).
 
     Attributes
     ----------
-    particles
-        Final particles in unconstrained space, keyed by site, with leaves of
-        shape ``(num_runs, num_particles, ...)``. They are equally weighted.
-    log_Z
-        Log evidence estimate of each run.
-    num_steps
-        Number of temperature steps each run took.
-    reached_max_steps
-        True for runs that stopped at ``max_steps`` before reaching
-        ``lambda = 1``. Their samples and ``log_Z`` are not for the posterior.
     tempering_schedule
         The tempering parameter after each step.
     log_Z_increments
@@ -50,10 +38,6 @@ class TemperedSMCResult:
         and sweeps (NaN without a global move).
     """
 
-    particles: Any
-    log_Z: jax.Array
-    num_steps: jax.Array
-    reached_max_steps: jax.Array
     tempering_schedule: jax.Array
     log_Z_increments: jax.Array
     acceptance_rate: jax.Array
@@ -62,6 +46,37 @@ class TemperedSMCResult:
     num_integration_steps: jax.Array
     num_divergent: jax.Array
     global_acceptance_rate: jax.Array
+
+
+@dataclasses.dataclass(frozen=True)
+class TemperedSMCResult:
+    """Output of :meth:`TemperedSMC.run`.
+
+    Every array has a leading axis of length ``num_independent_runs``.
+
+    Attributes
+    ----------
+    particles
+        Final particles in unconstrained space, keyed by site, with leaves of
+        shape ``(num_runs, num_particles, ...)``. They are equally weighted.
+    log_Z
+        Log evidence estimate of each run.
+    num_steps
+        Number of temperature steps each run took.
+    reached_max_steps
+        True for runs that stopped at ``max_steps`` before reaching
+        ``lambda = 1``. Their samples and ``log_Z`` are not for the posterior.
+    history
+        Per-step diagnostics: a :class:`TemperedSMCHistory` with arrays of
+        shape ``(num_runs, max_steps)``, for example
+        ``history.acceptance_rate``.
+    """
+
+    particles: Any
+    log_Z: jax.Array
+    num_steps: jax.Array
+    reached_max_steps: jax.Array
+    history: TemperedSMCHistory
     _constrain: Callable = dataclasses.field(repr=False)
 
     @property

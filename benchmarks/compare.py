@@ -25,7 +25,7 @@ N, R = a.particles, a.runs
 
 
 def grads_of(r, extra_per_sweep=0):
-    L = np.nan_to_num(np.asarray(r.num_integration_steps, float))
+    L = np.nan_to_num(np.asarray(r.history.num_integration_steps, float))
     steps = (L > 0).sum(1)
     return 5 * (L.sum(1) + extra_per_sweep * steps)
 

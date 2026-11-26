@@ -40,10 +40,10 @@ for name in a.targets:
             target_ess=a.target_ess,
             num_independent_runs=a.runs,
         ).run(jax.random.key(a.seed))
-        grads = a.mcmc_steps * np.nansum(np.asarray(r.num_integration_steps), 1)
+        grads = a.mcmc_steps * np.nansum(np.asarray(r.history.num_integration_steps), 1)
         row = summarise(mix, r.particles["x"], r.log_Z, grads)
         row["steps"] = float(np.mean(r.num_steps))
         print(
-            f"  {metric:14s} {fmt(row)} | acc {np.nanmean(r.acceptance_rate):.2f} | {time.time() - t:.0f}s",
+            f"  {metric:14s} {fmt(row)} | acc {np.nanmean(r.history.acceptance_rate):.2f} | {time.time() - t:.0f}s",
             flush=True,
         )

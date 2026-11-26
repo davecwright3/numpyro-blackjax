@@ -78,15 +78,15 @@ def test_tuning_on_badly_scaled_target():
     np.testing.assert_allclose((x.mean(0) - y) / SCALES, 0.0, atol=0.1)
 
     n = int(result.num_steps[0])
-    acceptance = result.acceptance_rate[0, 2:n]  # after the first steps settle
+    acceptance = result.history.acceptance_rate[0, 2:n]  # after the first steps settle
     assert jnp.all((acceptance > 0.6) & (acceptance < 0.95))
     # step size is in metric-normalised units: it does not track the target's
     # shrinking physical scale, and trajectories do not collapse
-    step_size = result.step_size[0, 2:n]
+    step_size = result.history.step_size[0, 2:n]
     assert float(step_size.max() / step_size.min()) < 3.0
-    trajectory = step_size * result.num_integration_steps[0, 2:n]
+    trajectory = step_size * result.history.num_integration_steps[0, 2:n]
     assert jnp.all(trajectory >= 0.99 * np.pi / 2)
-    assert int(result.num_divergent[0, :n].sum()) == 0
+    assert int(result.history.num_divergent[0, :n].sum()) == 0
 
 
 def test_dense_metric_helps_on_correlated_target():
@@ -100,7 +100,7 @@ def test_dense_metric_helps_on_correlated_target():
         ).run(jax.random.key(6), precision)
         x = result.get_samples()["x"]
         np.testing.assert_allclose(jnp.cov(x, rowvar=False), cov, atol=0.15)
-        return float(result.step_size[0, int(result.num_steps[0]) - 1])
+        return float(result.history.step_size[0, int(result.num_steps[0]) - 1])
 
     # with the correlation absorbed by the metric the kernel can take much
     # larger normalised steps

@@ -78,7 +78,7 @@ for name in a.targets:
             )
             break
         k = int(r.num_steps[0])
-        g = n * 5 * float(r.num_integration_steps[0, :k].sum())
+        g = n * 5 * float(r.history.num_integration_steps[0, :k].sum())
         print(
             f"{name:22s} {'TemperedSMC ' + str(n):22s} {s:8.2f} {g:10.3g} {g / s:10.3g}  {k} temps",
             flush=True,

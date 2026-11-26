@@ -10,6 +10,7 @@ from numpyro_blackjax_samplers.model import CompiledModel, compile_model
 from numpyro_blackjax_samplers.nested import NestedSampling, NestedSamplingResult
 from numpyro_blackjax_samplers.results import (
     MCMCResult,
+    TemperedSMCHistory,
     TemperedSMCResult,
 )
 from numpyro_blackjax_samplers.smc import TemperedSMC
@@ -23,6 +24,7 @@ __all__ = [
     "NestedSampling",
     "NestedSamplingResult",
     "TemperedSMC",
+    "TemperedSMCHistory",
     "TemperedSMCResult",
     "compile_model",
     "gmm_move",

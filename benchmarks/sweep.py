@@ -33,7 +33,7 @@ def one(label, num_particles=2000, target_ess=0.9, num_mcmc_steps=5):
         num_independent_runs=a.runs,
         max_steps=1000,
     ).run(jax.random.key(0))
-    grads = num_mcmc_steps * np.nansum(np.asarray(r.num_integration_steps), 1)
+    grads = num_mcmc_steps * np.nansum(np.asarray(r.history.num_integration_steps), 1)
     row = summarise(mix, r.particles["x"], r.log_Z, grads)
     row["steps"] = float(np.mean(r.num_steps))
     ratio = row["w_rms"] / row["w_rms_iid"]

@@ -48,7 +48,8 @@ def test_global_move_gives_iid_mode_weights(kwargs):
     result = TemperedSMC(
         mixture.model, num_particles=NUM_PARTICLES, num_independent_runs=NUM_RUNS
     ).run(jax.random.key(0))
-    assert not np.isnan(result.global_acceptance_rate[0, 0])  # "auto" turned it on
+    # "auto" turned the global move on
+    assert not np.isnan(result.history.global_acceptance_rate[0, 0])
     w_err, lz_err = errors(mixture, result)
     w = mixture.posterior_weights[0]
     iid = np.sqrt(w * (1 - w) / NUM_PARTICLES)

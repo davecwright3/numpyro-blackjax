@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Callable
-from typing import Any, NamedTuple
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -16,21 +16,10 @@ from numpyro_blackjax_samplers.kernels import (
     hmc_mutation,
 )
 from numpyro_blackjax_samplers.model import compile_model, compile_path
-from numpyro_blackjax_samplers.results import TemperedSMCResult
+from numpyro_blackjax_samplers.results import TemperedSMCHistory, TemperedSMCResult
 from numpyro_blackjax_samplers.smc import step
 
 __all__ = ["TemperedSMC"]
-
-
-class _History(NamedTuple):
-    tempering_schedule: jax.Array
-    log_Z_increments: jax.Array
-    acceptance_rate: jax.Array
-    acceptance_rate_p10: jax.Array
-    step_size: jax.Array
-    num_integration_steps: jax.Array
-    num_divergent: jax.Array
-    global_acceptance_rate: jax.Array
 
 
 def _compile(sampler, model_args, model_kwargs):
@@ -194,7 +183,9 @@ class TemperedSMC:
             dtype = state.loglikelihood.dtype
             nans = jnp.full((max_steps,), jnp.nan, dtype)
             zeros = jnp.zeros((max_steps,), jnp.int32)
-            history = _History(nans, nans, nans, nans, nans, zeros, zeros, nans)
+            history = TemperedSMCHistory(
+                nans, nans, nans, nans, nans, zeros, zeros, nans
+            )
 
             def cond(carry):
                 i, state, _, _ = carry
@@ -211,7 +202,7 @@ class TemperedSMC:
                     state.tempering_param,
                     accept=jnp.mean(m.acceptance_rate),
                 )
-                record = _History(
+                record = TemperedSMCHistory(
                     state.tempering_param,
                     info.log_evidence_increment,
                     jnp.mean(m.acceptance_rate),
@@ -255,6 +246,6 @@ class TemperedSMC:
             log_Z=log_Z,
             num_steps=num_steps,
             reached_max_steps=reached_max_steps,
+            history=history,
             _constrain=compiled.constrain,
-            **history._asdict(),
         )
