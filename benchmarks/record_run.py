@@ -16,6 +16,7 @@ import importlib.metadata
 import json
 import pathlib
 import platform
+import shutil
 import subprocess
 import sys
 
@@ -26,6 +27,27 @@ def git(*args):
     return subprocess.run(
         ["git", *args], cwd=ROOT, capture_output=True, text=True, check=True
     ).stdout
+
+
+def hardware() -> str:
+    cpu = platform.processor()
+    cpuinfo = pathlib.Path("/proc/cpuinfo")
+    if cpuinfo.exists():
+        for line in cpuinfo.read_text().splitlines():
+            if line.startswith("model name"):
+                cpu = line.split(":", 1)[1].strip()
+                break
+    gpus = (
+        subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        if shutil.which("nvidia-smi")
+        else ""
+    )
+    return f"{platform.node()}, {cpu}" + (f", GPU {gpus}" if gpus else "")
 
 
 def main():
@@ -66,7 +88,7 @@ def main():
             "lockfile": "pixi.lock",
             "sha256": hashlib.sha256(lock.read_bytes()).hexdigest(),
         },
-        "hardware": f"{platform.node()} {platform.machine()} {platform.processor()}",
+        "hardware": hardware(),
         "command": command,
         "started": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
     }
