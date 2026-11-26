@@ -19,7 +19,7 @@ import numpyro
 import numpyro.distributions as dist
 from jax.scipy.special import logsumexp
 
-from numpyro_blackjax_samplers import ChEES, TemperedSMC
+from numpyro_blackjax import ChEES, TemperedSMC
 
 jax.config.update("jax_enable_x64", True)
 

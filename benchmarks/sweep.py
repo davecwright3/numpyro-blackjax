@@ -11,7 +11,7 @@ import jax
 import numpy as np
 from common import fmt, summarise, target
 
-from numpyro_blackjax_samplers import TemperedSMC, hmc_mutation
+from numpyro_blackjax import TemperedSMC, hmc_mutation
 
 p = argparse.ArgumentParser()
 p.add_argument("--target", default="10d-equal")

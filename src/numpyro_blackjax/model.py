@@ -24,8 +24,8 @@ from numpyro.infer.util import (
     unconstrain_fn,
 )
 
-from numpyro_blackjax_samplers._compat import jacobian_site_name, unconstrain_reparam
-from numpyro_blackjax_samplers.geometry import site_slices as ravel_layout
+from numpyro_blackjax._compat import jacobian_site_name, unconstrain_reparam
+from numpyro_blackjax.geometry import site_slices as ravel_layout
 
 __all__ = ["CompiledModel", "compile_model", "compile_path"]
 

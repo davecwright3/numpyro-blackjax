@@ -1,4 +1,4 @@
-# numpyro-blackjax-samplers
+# numpyro-blackjax
 
 Blackjax samplers for any NumPyro model. Write the model in NumPyro, then sample it with:
 
@@ -38,7 +38,7 @@ import jax
 import jax.numpy as jnp
 import numpyro
 import numpyro.distributions as dist
-from numpyro_blackjax_samplers import ChEES, TemperedSMC
+from numpyro_blackjax import ChEES, TemperedSMC
 
 jax.config.update("jax_enable_x64", True)
 
@@ -188,7 +188,7 @@ every run missed.
 ## NestedSampling
 
 ```python
-from numpyro_blackjax_samplers import NestedSampling
+from numpyro_blackjax import NestedSampling
 
 result = NestedSampling(model, num_live=1000).run(jax.random.key(0), y)
 result.log_Z, result.log_Z_err

@@ -14,7 +14,7 @@ import jax
 import numpy as np
 from common import TARGETS, fmt, summarise, target
 
-from numpyro_blackjax_samplers import NestedSampling
+from numpyro_blackjax import NestedSampling
 
 p = argparse.ArgumentParser()
 p.add_argument("--targets", nargs="*", default=list(TARGETS))

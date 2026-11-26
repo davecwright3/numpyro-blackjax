@@ -15,16 +15,16 @@ from blackjax.mcmc.adjusted_mclmc import rescale
 from blackjax.mcmc.integrators import isokinetic_mclachlan
 from blackjax.optimizers.dual_averaging import dual_averaging
 
-from numpyro_blackjax_samplers._progress import Progress
-from numpyro_blackjax_samplers.geometry import fisher_diag
-from numpyro_blackjax_samplers.mcmc._run import (
+from numpyro_blackjax._progress import Progress
+from numpyro_blackjax.geometry import fisher_diag
+from numpyro_blackjax.mcmc._run import (
     check_superchains,
     compile_for_mcmc,
     flatten_positions,
     sample_chains,
     starting_positions,
 )
-from numpyro_blackjax_samplers.results import MCMCResult
+from numpyro_blackjax.results import MCMCResult
 
 __all__ = ["AdjustedMCLMC"]
 
@@ -260,7 +260,7 @@ class AdjustedMCLMC:
         Where the chains start: ``"advi"`` (default), ``"uniform"``,
         ``"prior"``, ``"pathfinder"``, a NumPyro autoguide class or instance,
         a previous result, or a dict of unconstrained positions with leaves
-        ``(n, ...)``. See :class:`~numpyro_blackjax_samplers.ChEES` for each
+        ``(n, ...)``. See :class:`~numpyro_blackjax.ChEES` for each
         choice.
     superchains
         Number of superchains, groups of chains that share a starting point,

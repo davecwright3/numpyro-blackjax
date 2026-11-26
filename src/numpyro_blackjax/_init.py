@@ -7,7 +7,7 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 
-from numpyro_blackjax_samplers.results import MCMCResult, TemperedSMCResult
+from numpyro_blackjax.results import MCMCResult, TemperedSMCResult
 
 
 def _pools(init: Any, rng_key: jax.Array) -> list:
@@ -20,7 +20,7 @@ def _pools(init: Any, rng_key: jax.Array) -> list:
     if isinstance(init, MCMCResult):
         # all draws of all chains, pooled
         return [jax.tree.map(lambda x: x.reshape((-1,) + x.shape[2:]), init.positions)]
-    from numpyro_blackjax_samplers.nested import NestedSamplingResult
+    from numpyro_blackjax.nested import NestedSamplingResult
 
     if isinstance(init, NestedSamplingResult):
         return [init.resampled_positions(rng_key=rng_key)]

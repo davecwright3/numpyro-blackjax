@@ -36,7 +36,7 @@ import jax.numpy as jnp
 from blackjax.smc import ess, resampling, solver
 from jax.scipy.special import logsumexp
 
-from numpyro_blackjax_samplers.kernels import Mutation, map_particles
+from numpyro_blackjax.kernels import Mutation, map_particles
 
 __all__ = ["TemperedInfo", "TemperedState", "build_kernel", "init"]
 

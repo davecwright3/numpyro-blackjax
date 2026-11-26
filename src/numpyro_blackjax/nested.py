@@ -13,7 +13,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax.scipy.special import logsumexp
 
-from numpyro_blackjax_samplers.model import compile_model
+from numpyro_blackjax.model import compile_model
 
 __all__ = ["NestedSampling", "NestedSamplingResult"]
 
@@ -137,7 +137,7 @@ class NestedSampling:
     posterior points.
 
     The prior and the likelihood are split as for
-    :class:`~numpyro_blackjax_samplers.TemperedSMC`. Latent ``sample`` sites
+    :class:`~numpyro_blackjax.TemperedSMC`. Latent ``sample`` sites
     are the prior. Observed sites and factor sites are the likelihood. Every
     prior must be proper.
 

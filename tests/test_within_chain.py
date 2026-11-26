@@ -9,7 +9,7 @@ import pytest
 from mixtures import Mixture
 from test_mcmc import gaussian, gaussian_posterior
 
-from numpyro_blackjax_samplers import ChEES
+from numpyro_blackjax import ChEES
 
 
 def test_within_chain_gaussian():

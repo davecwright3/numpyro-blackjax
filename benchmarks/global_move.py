@@ -7,7 +7,7 @@ import jax
 import numpy as np
 from common import TARGETS, fmt, summarise, target
 
-from numpyro_blackjax_samplers import TemperedSMC, gmm_move, hmc_mutation
+from numpyro_blackjax import TemperedSMC, gmm_move, hmc_mutation
 
 p = argparse.ArgumentParser()
 p.add_argument("--targets", nargs="*", default=list(TARGETS))

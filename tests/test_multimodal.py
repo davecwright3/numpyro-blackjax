@@ -11,7 +11,7 @@ import numpyro.distributions as dist
 import pytest
 from mixtures import Mixture
 
-from numpyro_blackjax_samplers import (
+from numpyro_blackjax import (
     IndependenceProposal,
     TemperedSMC,
     gmm_move,
@@ -155,7 +155,7 @@ def test_user_proposal_alone_and_validation():
 
 
 def test_auto_global_move_off_in_high_dimension():
-    from numpyro_blackjax_samplers.kernels import (
+    from numpyro_blackjax.kernels import (
         AUTO_GLOBAL_MOVE_MAX_DIM,
         resolve_global_move,
     )

@@ -8,8 +8,8 @@ from jax.flatten_util import ravel_pytree
 from numpyro.infer.util import initialize_model
 from scipy import stats
 
-import numpyro_blackjax_samplers as nbs
-from numpyro_blackjax_samplers import compile_model
+import numpyro_blackjax as nbs
+from numpyro_blackjax import compile_model
 
 Y = jnp.array([0.3, -1.2, 2.1, 0.8, 1.5])
 COUNTS = jnp.array([3, 5, 2])

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from jax.scipy.special import logsumexp
 
-from numpyro_blackjax_samplers.gmm import fit_gmm, gmm_logpdf, gmm_sample, scale_gmm
+from numpyro_blackjax.gmm import fit_gmm, gmm_logpdf, gmm_sample, scale_gmm
 
 
 def two_blobs(n=3000, weight=0.7):

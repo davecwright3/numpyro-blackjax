@@ -12,12 +12,12 @@ import jax.numpy as jnp
 import optax
 from blackjax.adaptation.base import get_filter_adapt_info_fn
 
-from numpyro_blackjax_samplers._progress import Progress
-from numpyro_blackjax_samplers.mcmc._chees_warmup import (
+from numpyro_blackjax._progress import Progress
+from numpyro_blackjax.mcmc._chees_warmup import (
     settle_chains,
     within_chain_chees_warmup,
 )
-from numpyro_blackjax_samplers.mcmc._run import (
+from numpyro_blackjax.mcmc._run import (
     check_superchains,
     compile_for_mcmc,
     flatten_positions,
@@ -25,10 +25,10 @@ from numpyro_blackjax_samplers.mcmc._run import (
     sample_chains,
     starting_positions,
 )
-from numpyro_blackjax_samplers.mcmc._run import (
+from numpyro_blackjax.mcmc._run import (
     restart_outliers as restart_outlier_chains,
 )
-from numpyro_blackjax_samplers.results import MCMCResult
+from numpyro_blackjax.results import MCMCResult
 
 __all__ = ["ChEES"]
 

@@ -14,7 +14,7 @@ trajectory length and the length floor are tuned as in Blackjax. Only the varian
 estimator differs.
 
 :func:`independent_warmup` and :func:`settle_chains` run the first warmup phase
-of :class:`~numpyro_blackjax_samplers.mcmc.ChEES`, in which each chain tunes its
+of :class:`~numpyro_blackjax.mcmc.ChEES`, in which each chain tunes its
 own step size and metric.
 """
 
@@ -33,7 +33,7 @@ from blackjax.base import AdaptationAlgorithm
 from blackjax.mcmc import dynamic_hmc, hmc
 from blackjax.optimizers.dual_averaging import dual_averaging
 
-from numpyro_blackjax_samplers._compat import (
+from numpyro_blackjax._compat import (
     LENGTH_FLOOR_FINAL_POWER_ITERATIONS,
     LENGTH_FLOOR_RECOMPUTE_INTERVAL,
     apply_length_floor,
@@ -158,7 +158,7 @@ def independent_warmup(
     out as for :func:`within_chain_chees_warmup`, with the median step size
     over chains. ``initial_step_size`` and ``initial_inverse_mass_matrix``
     may be per chain, to continue a previous call. ``progress`` is a
-    :class:`~numpyro_blackjax_samplers._progress.Progress`. It reports step
+    :class:`~numpyro_blackjax._progress.Progress`. It reports step
     ``progress_offset + i`` of ``progress_total`` (default ``num_steps``).
     """
     num_chains, num_dim = states.position.shape
@@ -258,7 +258,7 @@ def unsettled_chains(logdensity, step_sizes, outlier_threshold, stiff_ratio):
     size is more than ``stiff_ratio`` times below the median. A small step
     size means the chain is still in a region much stiffer than where most
     chains are."""
-    from numpyro_blackjax_samplers.mcmc._run import outlier_chains
+    from numpyro_blackjax.mcmc._run import outlier_chains
 
     stiff = step_sizes < jnp.median(step_sizes) / stiff_ratio
     return outlier_chains(logdensity, outlier_threshold) | stiff
@@ -379,7 +379,7 @@ def within_chain_chees_warmup(
     ``trace.adaptation_state.step_size``, per step. Positions are flat
     ``(num_chains, num_dim)`` arrays. ``initial_states`` reuses the log
     density and gradient of existing states. ``progress`` is a
-    :class:`~numpyro_blackjax_samplers._progress.Progress`.
+    :class:`~numpyro_blackjax._progress.Progress`.
     """
 
     def run(

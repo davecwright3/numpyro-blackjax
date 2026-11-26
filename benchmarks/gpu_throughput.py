@@ -24,7 +24,7 @@ jax.config.update("jax_default_matmul_precision", "highest")
 
 from targets import ALL_TARGETS
 
-from numpyro_blackjax_samplers import ChEES, TemperedSMC
+from numpyro_blackjax import ChEES, TemperedSMC
 
 
 def timed(fn):

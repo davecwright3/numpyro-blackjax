@@ -18,13 +18,13 @@ import jax.numpy as jnp
 from jax.flatten_util import ravel_pytree
 from jax.scipy.special import logsumexp
 
-from numpyro_blackjax_samplers.geometry import (
+from numpyro_blackjax.geometry import (
     all_finite,
     bind_metric_estimator,
     ravel_particles,
     resolve_metric_estimator,
 )
-from numpyro_blackjax_samplers.gmm import fit_gmm, gmm_logpdf, gmm_sample, scale_gmm
+from numpyro_blackjax.gmm import fit_gmm, gmm_logpdf, gmm_sample, scale_gmm
 
 __all__ = [
     "GlobalMove",
@@ -288,10 +288,10 @@ def hmc_mutation(
     ----------
     metric
         Name of a metric estimator in
-        :data:`~numpyro_blackjax_samplers.geometry.METRIC_ESTIMATORS`, or a
+        :data:`~numpyro_blackjax.geometry.METRIC_ESTIMATORS`, or a
         callable ``(positions, grads) -> inverse_mass_matrix`` such as
-        :func:`~numpyro_blackjax_samplers.geometry.block`. See
-        :mod:`~numpyro_blackjax_samplers.geometry`.
+        :func:`~numpyro_blackjax.geometry.block`. See
+        :mod:`~numpyro_blackjax.geometry`.
     num_mcmc_steps
         HMC sweeps per mutation.
     target_acceptance_rate

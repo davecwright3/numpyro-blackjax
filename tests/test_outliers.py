@@ -11,8 +11,8 @@ import numpyro.distributions as dist
 import pytest
 from test_mcmc import gaussian
 
-from numpyro_blackjax_samplers import ChEES
-from numpyro_blackjax_samplers.mcmc._run import outlier_chains, restart_outliers
+from numpyro_blackjax import ChEES
+from numpyro_blackjax.mcmc._run import outlier_chains, restart_outliers
 
 
 def small_hierarchical(groups=20, per_group=20, seed=1):

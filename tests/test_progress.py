@@ -4,7 +4,7 @@ import jax
 import numpy as np
 from test_mcmc import gaussian
 
-from numpyro_blackjax_samplers import ChEES, TemperedSMC
+from numpyro_blackjax import ChEES, TemperedSMC
 
 
 def test_chees_bar_leaves_draws_unchanged(capsys):

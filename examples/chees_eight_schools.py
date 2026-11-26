@@ -15,7 +15,7 @@ import numpy as np
 import numpyro
 import numpyro.distributions as dist
 
-from numpyro_blackjax_samplers import ChEES
+from numpyro_blackjax import ChEES
 
 jax.config.update("jax_enable_x64", True)
 

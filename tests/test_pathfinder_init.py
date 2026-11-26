@@ -4,8 +4,8 @@ import jax
 import numpy as np
 from test_outliers import small_hierarchical
 
-from numpyro_blackjax_samplers import ChEES
-from numpyro_blackjax_samplers.mcmc._run import compile_for_mcmc, starting_positions
+from numpyro_blackjax import ChEES
+from numpyro_blackjax.mcmc._run import compile_for_mcmc, starting_positions
 
 
 def positions(init, superchains=None, num_chains=32):

@@ -13,8 +13,8 @@ import numpyro.distributions as dist
 import pytest
 from scipy import stats
 
-from numpyro_blackjax_samplers import compile_model
-from numpyro_blackjax_samplers import model as model_module
+from numpyro_blackjax import compile_model
+from numpyro_blackjax import model as model_module
 
 # One likelihood evaluation needs an array this size (200 x 500 f64 = 800 kB).
 HEAVY = jnp.ones((200, 500))
@@ -103,7 +103,7 @@ _RSS_SCRIPT = """
 import jax, jax.numpy as jnp
 jax.config.update("jax_enable_x64", True)
 import numpyro, numpyro.distributions as dist
-from numpyro_blackjax_samplers import compile_model
+from numpyro_blackjax import compile_model
 
 X = jnp.ones((200, 2000))  # 3.2 MB per likelihood evaluation
 

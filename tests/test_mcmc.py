@@ -8,7 +8,7 @@ import numpyro.distributions as dist
 import pytest
 from numpyro.infer import Predictive
 
-from numpyro_blackjax_samplers import AdjustedMCLMC, ChEES, MCMCResult, TemperedSMC
+from numpyro_blackjax import AdjustedMCLMC, ChEES, MCMCResult, TemperedSMC
 
 SCALES = jnp.array([0.05, 0.3, 1.0, 3.0, 10.0])
 CORR = 0.9

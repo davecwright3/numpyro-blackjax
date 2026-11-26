@@ -1,19 +1,19 @@
 """Blackjax samplers for NumPyro models."""
 
-from numpyro_blackjax_samplers.kernels import (
+from numpyro_blackjax.kernels import (
     IndependenceProposal,
     gmm_move,
     hmc_mutation,
 )
-from numpyro_blackjax_samplers.mcmc import AdjustedMCLMC, ChEES
-from numpyro_blackjax_samplers.model import CompiledModel, compile_model
-from numpyro_blackjax_samplers.nested import NestedSampling, NestedSamplingResult
-from numpyro_blackjax_samplers.results import (
+from numpyro_blackjax.mcmc import AdjustedMCLMC, ChEES
+from numpyro_blackjax.model import CompiledModel, compile_model
+from numpyro_blackjax.nested import NestedSampling, NestedSamplingResult
+from numpyro_blackjax.results import (
     MCMCResult,
     TemperedSMCHistory,
     TemperedSMCResult,
 )
-from numpyro_blackjax_samplers.smc import TemperedSMC
+from numpyro_blackjax.smc import TemperedSMC
 
 __all__ = [
     "AdjustedMCLMC",

@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 from test_mcmc import gaussian
 
-from numpyro_blackjax_samplers import AdjustedMCLMC, ChEES, compile_model
-from numpyro_blackjax_samplers.mcmc._run import starting_positions
+from numpyro_blackjax import AdjustedMCLMC, ChEES, compile_model
+from numpyro_blackjax.mcmc._run import starting_positions
 
 
 def nested_rhat(result, method="rank"):

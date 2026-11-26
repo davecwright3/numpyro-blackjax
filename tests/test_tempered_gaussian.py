@@ -7,7 +7,7 @@ import numpyro
 import numpyro.distributions as dist
 import pytest
 
-from numpyro_blackjax_samplers import TemperedSMC, hmc_mutation
+from numpyro_blackjax import TemperedSMC, hmc_mutation
 
 PRIOR_SD = 3.0
 NUM_OBS = 20

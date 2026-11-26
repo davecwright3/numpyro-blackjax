@@ -28,7 +28,7 @@ import numpyro.distributions as dist
 from numpyro.diagnostics import effective_sample_size
 from numpyro.infer import MCMC, NUTS
 
-from numpyro_blackjax_samplers import AdjustedMCLMC, ChEES
+from numpyro_blackjax import AdjustedMCLMC, ChEES
 
 jax.config.update("jax_enable_x64", True)
 

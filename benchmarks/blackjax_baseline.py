@@ -21,7 +21,7 @@ import jax.numpy as jnp
 from blackjax.smc import adaptive_tempered, resampling
 from blackjax.smc.tuning.from_particles import inverse_mass_matrix_from_particles
 
-from numpyro_blackjax_samplers import compile_model
+from numpyro_blackjax import compile_model
 
 
 def run_blackjax(

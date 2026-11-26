@@ -1,5 +1,5 @@
 [project]
-name = "numpyro-blackjax-samplers"
+name = "numpyro-blackjax"
 version = "0.1.0"
 description = "Blackjax samplers (ChEES, adjusted MCLMC, tempered SMC, nested sampling) for NumPyro models"
 readme = "README.md"
@@ -37,7 +37,7 @@ requires = ["hatchling"]
 allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/numpyro_blackjax_samplers"]
+packages = ["src/numpyro_blackjax"]
 
 [tool.pixi.workspace]
 channels = ["conda-forge"]
@@ -47,7 +47,7 @@ platforms = ["linux-64"]
 python = "3.13.*"
 
 [tool.pixi.pypi-dependencies]
-numpyro_blackjax_samplers = { path = ".", editable = true }
+numpyro_blackjax = { path = ".", editable = true }
 blackjax = { git = "https://github.com/blackjax-devs/blackjax", rev = "58dcc8bc7b5db39b26de5c19ff564d7c498087ca" }
 pytest = ">=8"
 scipy = "*"

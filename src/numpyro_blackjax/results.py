@@ -127,8 +127,8 @@ class TemperedSMCResult:
 class MCMCResult:
     """Output of the ensemble MCMC samplers.
 
-    The samplers are :class:`~numpyro_blackjax_samplers.ChEES` and
-    :class:`~numpyro_blackjax_samplers.AdjustedMCLMC`.
+    The samplers are :class:`~numpyro_blackjax.ChEES` and
+    :class:`~numpyro_blackjax.AdjustedMCLMC`.
 
     Per-draw arrays have shape ``(num_chains, num_samples)``. With thinning,
     one draw summarises ``thinning`` transitions.

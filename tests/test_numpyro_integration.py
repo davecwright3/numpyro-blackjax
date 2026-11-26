@@ -8,7 +8,7 @@ import numpyro.distributions as dist
 from numpyro.infer import MCMC, NUTS, Predictive
 from scipy import stats
 
-from numpyro_blackjax_samplers import TemperedSMC
+from numpyro_blackjax import TemperedSMC
 
 Y = jnp.array([0.3, -1.2, 2.1, 0.8, 1.5, 0.1, -0.4, 1.9])
 TRIALS = jnp.array([10, 12, 8])

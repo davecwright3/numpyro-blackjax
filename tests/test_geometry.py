@@ -7,7 +7,7 @@ import numpyro
 import numpyro.distributions as dist
 import pytest
 
-from numpyro_blackjax_samplers import TemperedSMC, geometry, hmc_mutation
+from numpyro_blackjax import TemperedSMC, geometry, hmc_mutation
 
 SCALES = jnp.array([1e-3, 1.0, 1e3])
 

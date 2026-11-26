@@ -7,8 +7,8 @@ import numpyro
 import numpyro.distributions as dist
 from numpyro.infer.util import constrain_fn
 
-from numpyro_blackjax_samplers import compile_model
-from numpyro_blackjax_samplers import model as model_module
+from numpyro_blackjax import compile_model
+from numpyro_blackjax import model as model_module
 
 
 def regression(x, y):

@@ -2205,7 +2205,7 @@ packages:
   size: 119208
   timestamp: 1792758382821
 - pypi: ./
-  name: numpyro-blackjax-samplers
+  name: numpyro-blackjax
   requires_dist:
   - jax>=0.9.0
   - numpyro>=0.22.0

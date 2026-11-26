@@ -9,15 +9,15 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 
-from numpyro_blackjax_samplers._init import initial_particles
-from numpyro_blackjax_samplers._progress import Progress
-from numpyro_blackjax_samplers.kernels import (
+from numpyro_blackjax._init import initial_particles
+from numpyro_blackjax._progress import Progress
+from numpyro_blackjax.kernels import (
     Mutation,
     hmc_mutation,
 )
-from numpyro_blackjax_samplers.model import compile_model, compile_path
-from numpyro_blackjax_samplers.results import TemperedSMCHistory, TemperedSMCResult
-from numpyro_blackjax_samplers.smc import step
+from numpyro_blackjax.model import compile_model, compile_path
+from numpyro_blackjax.results import TemperedSMCHistory, TemperedSMCResult
+from numpyro_blackjax.smc import step
 
 __all__ = ["TemperedSMC"]
 
@@ -49,7 +49,7 @@ class TemperedSMC:
 
     The model's latent ``sample`` sites are its prior. Observed sites and
     ``numpyro.factor`` sites are its likelihood. See
-    :func:`~numpyro_blackjax_samplers.compile_model`.
+    :func:`~numpyro_blackjax.compile_model`.
 
     Parameters
     ----------
@@ -59,12 +59,12 @@ class TemperedSMC:
         Particles per run.
     mutation
         The move applied to the particles at each temperature: a
-        :class:`~numpyro_blackjax_samplers.kernels.Mutation`. The default is
+        :class:`~numpyro_blackjax.kernels.Mutation`. The default is
         ``hmc_mutation()``: HMC with a diagonal Fisher metric, 5 sweeps, and
         a Gaussian-mixture global move on models with at most 32 dimensions.
         Pass ``hmc_mutation(...)`` to choose the metric (for example
         ``hmc_mutation("dense")``), the number of sweeps or the global move;
-        see :func:`~numpyro_blackjax_samplers.kernels.hmc_mutation`.
+        see :func:`~numpyro_blackjax.kernels.hmc_mutation`.
     target_ess
         Target effective sample size of each reweighting, as a fraction of the
         particles with nonzero likelihood. Must be strictly between 0 and 1.
@@ -84,7 +84,7 @@ class TemperedSMC:
         posterior to the model's posterior, and ``log_Z`` estimates
         ``log(Z_model / Z_reference)``, a log Bayes factor. Both models must
         have the same latent sites and supports. See
-        :func:`~numpyro_blackjax_samplers.model.compile_path`.
+        :func:`~numpyro_blackjax.model.compile_path`.
     reference_args, reference_kwargs
         Arguments for the reference model. They default to the model's.
     init

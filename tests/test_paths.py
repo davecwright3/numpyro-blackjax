@@ -8,8 +8,8 @@ import numpyro.distributions as dist
 import pytest
 from test_tempered_gaussian import PRIOR_SD, data
 
-from numpyro_blackjax_samplers import TemperedSMC, compile_model
-from numpyro_blackjax_samplers.model import compile_path
+from numpyro_blackjax import TemperedSMC, compile_model
+from numpyro_blackjax.model import compile_path
 
 NUM_RUNS = 16
 NOISE_REF = 1.6

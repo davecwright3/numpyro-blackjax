@@ -1,7 +1,7 @@
 """Gaussian mixtures fitted to a particle population by EM.
 
 The independence Metropolis-Hastings move of
-:func:`~numpyro_blackjax_samplers.kernels.gmm_move` uses them as its proposal.
+:func:`~numpyro_blackjax.kernels.gmm_move` uses them as its proposal.
 Every function runs inside ``jit``, and EM runs a fixed number of iterations.
 """
 

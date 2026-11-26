@@ -7,8 +7,8 @@ from numpyro.infer.autoguide import AutoDiagonalNormal, AutoLowRankMultivariateN
 from test_mcmc import gaussian, gaussian_posterior
 from test_outliers import small_hierarchical
 
-from numpyro_blackjax_samplers import AdjustedMCLMC, ChEES, compile_model
-from numpyro_blackjax_samplers.mcmc._run import compile_for_mcmc, starting_positions
+from numpyro_blackjax import AdjustedMCLMC, ChEES, compile_model
+from numpyro_blackjax.mcmc._run import compile_for_mcmc, starting_positions
 
 
 def points(init, n=256, superchains=None):
@@ -33,7 +33,7 @@ def test_svi_points_near_posterior(init):
 
 
 def test_low_rank_guide_captures_correlation(monkeypatch):
-    import numpyro_blackjax_samplers.mcmc._run as run
+    import numpyro_blackjax.mcmc._run as run
 
     monkeypatch.setattr(run, "SVI_STEPS", 10000)
     _, cov = gaussian_posterior()

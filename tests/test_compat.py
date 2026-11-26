@@ -8,7 +8,7 @@ to check, and importing it fails at once with the missing name.
 import ast
 import pathlib
 
-import numpyro_blackjax_samplers._compat as compat
+import numpyro_blackjax._compat as compat
 
 PACKAGE = pathlib.Path(compat.__file__).parent
 VENDORS = ("blackjax", "numpyro")

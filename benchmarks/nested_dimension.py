@@ -25,7 +25,7 @@ import numpy as np
 import numpyro
 import numpyro.distributions as dist
 
-from numpyro_blackjax_samplers import NestedSampling
+from numpyro_blackjax import NestedSampling
 
 PRIOR_SD = 3.0
 

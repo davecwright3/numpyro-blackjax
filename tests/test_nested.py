@@ -8,7 +8,7 @@ import numpyro.distributions as dist
 import pytest
 from mixtures import Mixture
 
-from numpyro_blackjax_samplers import ChEES, NestedSampling
+from numpyro_blackjax import ChEES, NestedSampling
 
 Y = jnp.array([0.3, -1.2, 2.1, 0.8, 1.5])
 PRIOR_SD = 3.0

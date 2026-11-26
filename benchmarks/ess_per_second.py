@@ -26,7 +26,7 @@ from numpyro.diagnostics import effective_sample_size
 from numpyro.infer import MCMC, NUTS
 from targets import ALL_TARGETS, SITES, flat, reference
 
-from numpyro_blackjax_samplers import ChEES
+from numpyro_blackjax import ChEES
 
 jax.config.update("jax_enable_x64", True)
 

@@ -10,7 +10,7 @@ import numpyro
 import numpyro.distributions as dist
 import pytest
 
-from numpyro_blackjax_samplers import ChEES
+from numpyro_blackjax import ChEES
 
 SCALES = jnp.array([[0.5, 1.0, 2.0], [1.0, 3.0, 0.2]])
 

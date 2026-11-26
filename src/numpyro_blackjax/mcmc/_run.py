@@ -9,9 +9,9 @@ import jax
 import jax.numpy as jnp
 from jax.flatten_util import ravel_pytree
 
-from numpyro_blackjax_samplers._init import initial_particles
-from numpyro_blackjax_samplers.geometry import ravel_particles
-from numpyro_blackjax_samplers.model import CompiledModel, compile_model
+from numpyro_blackjax._init import initial_particles
+from numpyro_blackjax.geometry import ravel_particles
+from numpyro_blackjax.model import CompiledModel, compile_model
 
 
 def posterior_logdensity(compiled: CompiledModel) -> Callable:
@@ -349,7 +349,7 @@ def sample_chains(
     ``(num_chains, num_samples)``. The tuple holds the positions of the kept
     draws and, over the transitions behind each kept draw, the mean
     acceptance rate, a flag for any divergence and the total leapfrog steps.
-    ``progress`` is a :class:`~numpyro_blackjax_samplers._progress.Progress`.
+    ``progress`` is a :class:`~numpyro_blackjax._progress.Progress`.
     """
     num_chains = jax.tree.leaves(states.position)[0].shape[0]
 
