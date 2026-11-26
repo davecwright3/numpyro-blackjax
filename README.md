@@ -83,8 +83,10 @@ draws.
 ## ChEES
 
 All chains run the same number of leapfrog steps per transition, so thousands of chains
-run as one batched computation. On the CPU benchmarks ChEES needed 1.4 to 5 times fewer
-gradients per effective sample than NumPyro NUTS (`benchmarks/results/`).
+run as one batched computation. On four CPU benchmark targets (5 to 204 dimensions, 64
+chains, 3 seeds), ChEES needed 1.4 to 5 times fewer sampling gradients per effective
+sample than NumPyro NUTS with either warmup, and returned 2 to 40 times more effective
+samples per second (`benchmarks/results/2026-11-26_chees-warmups-cpu`).
 
 The warmup has two phases. In the first, each chain tunes its own step size and diagonal
 metric. This phase extends itself while any chain is far behind the others in log density
@@ -93,7 +95,11 @@ trajectory length and metric. The metric is the within-chain variance averaged o
 chains, so the spread between unconverged chains does not widen it. Blackjax's own ChEES
 warmup shares the step size and pools the metric from the start. From a dispersed start on
 hierarchical models that gave step sizes 100 to 10,000 times too small.
-`warmup="blackjax"` runs Blackjax's own warmup instead.
+`warmup="blackjax"` runs Blackjax's own warmup instead. On the four CPU targets, which
+start well and converge easily, the default warmup cost 1.5 to 3.2 times more gradients
+per effective sample than `warmup="blackjax"` once warmup is counted, and up to 4 times
+the wall time. Its advantage is on hard targets: it is the warmup that converged on the
+458- and 4298-dimensional pulsar-timing models in `examples/pta`.
 
 Options worth knowing:
 
@@ -112,8 +118,9 @@ Options worth knowing:
 Size the number of chains to the hardware. A cheap model fills a GPU at about 1024 to 4096
 chains. A heavy likelihood may fill it at 64. Measure gradients per second against the
 number of chains and stop where it levels off. With 4096 chains on a GPU and 100 draws per
-chain, ChEES returned 6 to 32 times more effective samples per second than NUTS with 20
-parallel CPU chains. For a heavy model on a CPU, NUTS was faster.
+chain, ChEES with Blackjax's warmup returned 6 to 32 times more effective samples per
+second than NUTS with 20 parallel CPU chains. This was measured before the per-chain
+warmup became the default and has not been rerun. For a heavy model on a CPU, NUTS was faster.
 
 If compilation dominates the run time, a persistent compilation cache lets repeat runs
 skip it:
