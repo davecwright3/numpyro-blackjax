@@ -9,7 +9,12 @@ Each row reports, per sampler, target and seed:
 - the largest difference of posterior means from NUTS, in units of the NUTS
   posterior standard deviation.
 
+- total gradients per effective sample, warmup included (for NUTS, the
+  leapfrog steps of its warmup; for ChEES, ``num_warmup_gradients`` per
+  chain times the chains).
+
     pixi run python benchmarks/mcmc_vs_nuts.py [--targets ...] [--chees-chains 64]
+        [--chees-warmups per_chain blackjax]
 """
 
 import argparse
@@ -141,11 +146,13 @@ def run_nuts(model, key, chains, warmup, samples):
         progress_bar=False,
     )
     t = time.perf_counter()
-    mcmc.run(key, extra_fields=("num_steps",))
+    mcmc.warmup(key, extra_fields=("num_steps",), collect_warmup=True)
+    warmup_grads = float(np.sum(mcmc.get_extra_fields()["num_steps"]))
+    mcmc.run(mcmc.post_warmup_state.rng_key, extra_fields=("num_steps",))
     jax.block_until_ready(mcmc.get_samples())
     seconds = time.perf_counter() - t
     grads = float(np.sum(mcmc.get_extra_fields()["num_steps"]))
-    return mcmc.get_samples(group_by_chain=True), grads, seconds
+    return mcmc.get_samples(group_by_chain=True), grads, warmup_grads, seconds
 
 
 def run_ours(sampler, model, key):
@@ -155,26 +162,36 @@ def run_ours(sampler, model, key):
     seconds = time.perf_counter() - t
     samples = result.get_samples(group_by_chain=True)
     samples = dict(samples.items())
-    return samples, float(result.num_integration_steps.sum()), seconds, result
+    warmup_grads = float(result.num_warmup_gradients) * result.num_chains
+    return (
+        samples,
+        float(result.num_integration_steps.sum()),
+        warmup_grads,
+        seconds,
+        result,
+    )
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--targets", nargs="*", default=list(TARGETS))
     p.add_argument("--chees-chains", type=int, default=64)
+    p.add_argument(
+        "--chees-warmups", nargs="*", default=["per_chain"], help="ChEES warmup choices"
+    )
     p.add_argument("--amclmc", action="store_true", help="also run AdjustedMCLMC")
     p.add_argument("--seeds", type=int, default=2)
     a = p.parse_args()
     print(f"device {jax.devices()[0].platform}")
     print(
-        f"{'target':22s} {'sampler':10s} {'min ESS':>8s} {'grads/ESS':>10s} {'seconds':>8s} "
-        f"{'ESS/s':>8s} {'max|dmean|/sd':>14s}  notes"
+        f"{'target':22s} {'sampler':20s} {'min ESS':>8s} {'grads/ESS':>10s} "
+        f"{'total/ESS':>10s} {'seconds':>8s} {'ESS/s':>8s} {'max|dmean|/sd':>14s}  notes"
     )
     for name in a.targets:
         model = TARGETS[name]
         for seed in range(a.seeds):
             key = jax.random.key(seed)
-            nuts, g, s = run_nuts(model, key, chains=4, warmup=1000, samples=1000)
+            nuts, g, wg, s = run_nuts(model, key, chains=4, warmup=1000, samples=1000)
             ess = min_ess(nuts)
             sites = list(nuts)
             ref_mean = {
@@ -186,20 +203,26 @@ def main():
                 for k, v in nuts.items()
             }
             print(
-                f"{name:22s} {'NUTS x4':10s} {ess:8.0f} {g / ess:10.1f} {s:8.1f} {ess / s:8.0f} {'-':>14s}",
+                f"{name:22s} {'NUTS x4':20s} {ess:8.0f} {g / ess:10.1f} "
+                f"{(g + wg) / ess:10.1f} {s:8.1f} {ess / s:8.0f} {'-':>14s}",
                 flush=True,
             )
             samplers = {
-                f"ChEES x{a.chees_chains}": lambda m: ChEES(
-                    m, num_chains=a.chees_chains, num_warmup=1000, num_samples=1000
-                ),
+                f"ChEES x{a.chees_chains} {w}": lambda m, w=w: ChEES(
+                    m,
+                    num_chains=a.chees_chains,
+                    num_warmup=1000,
+                    num_samples=1000,
+                    warmup=w,
+                )
+                for w in a.chees_warmups
             }
             if a.amclmc:
                 samplers[f"AMCLMC x{a.chees_chains}"] = lambda m: AdjustedMCLMC(
                     m, num_chains=a.chees_chains, num_warmup=1000, num_samples=1000
                 )
             for label, sampler in samplers.items():
-                samples, g, s, result = run_ours(sampler, model, key)
+                samples, g, wg, s, result = run_ours(sampler, model, key)
                 ess = min_ess({k: samples[k] for k in sites})
                 diff = max(
                     float(
@@ -219,7 +242,8 @@ def main():
                 if "num_leapfrog_steps" in result.parameters:
                     notes += f", L {float(result.parameters['num_leapfrog_steps']):.1f}"
                 print(
-                    f"{name:22s} {label:10s} {ess:8.0f} {g / ess:10.1f} {s:8.1f} {ess / s:8.0f} {diff:14.3f}  {notes}",
+                    f"{name:22s} {label:20s} {ess:8.0f} {g / ess:10.1f} "
+                    f"{(g + wg) / ess:10.1f} {s:8.1f} {ess / s:8.0f} {diff:14.3f}  {notes}",
                     flush=True,
                 )
 
