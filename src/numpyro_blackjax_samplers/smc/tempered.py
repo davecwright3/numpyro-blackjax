@@ -42,7 +42,6 @@ def _compile(sampler, model_args, model_kwargs):
             sampler.model,
             model_args,
             model_kwargs,
-            prior_factor_sites=sampler.prior_factor_sites,
         )
     return compile_path(
         sampler.model,
@@ -62,8 +61,8 @@ class TemperedSMC:
     of the log evidence. It works in NumPyro's unconstrained space.
 
     The model's latent ``sample`` sites are its prior. Observed sites and
-    ``numpyro.factor`` sites are its likelihood, except factor sites listed in
-    ``prior_factor_sites``. See :func:`~numpyro_blackjax_samplers.compile_model`.
+    ``numpyro.factor`` sites are its likelihood. See
+    :func:`~numpyro_blackjax_samplers.compile_model`.
 
     Parameters
     ----------
@@ -107,9 +106,6 @@ class TemperedSMC:
     batch_size
         If positive, evaluate particles in sequential batches of this size to
         bound peak memory.
-    prior_factor_sites
-        Names of factor sites that belong to the prior, not the likelihood.
-        Ignored when ``reference`` is given.
     reference
         A NumPyro model to temper *from*. The run goes from the reference
         posterior to the model's posterior, and ``log_Z`` estimates
@@ -152,7 +148,6 @@ class TemperedSMC:
         max_steps: int = 500,
         num_independent_runs: int = 1,
         batch_size: int = 0,
-        prior_factor_sites: tuple[str, ...] = (),
         reference: Callable | None = None,
         reference_args: tuple | None = None,
         reference_kwargs: dict | None = None,
@@ -174,7 +169,6 @@ class TemperedSMC:
         self.max_steps = max_steps
         self.num_independent_runs = num_independent_runs
         self.batch_size = batch_size
-        self.prior_factor_sites = tuple(prior_factor_sites)
         self.progress_bar = progress_bar
         self.reference = reference
         self.reference_args = reference_args

@@ -10,7 +10,7 @@ from numpyro_blackjax_samplers.mcmc._run import compile_for_mcmc, starting_posit
 
 
 def positions(init, superchains=None, num_chains=32):
-    compiled, logdensity_fn = compile_for_mcmc(small_hierarchical(), (), {}, ())
+    compiled, logdensity_fn = compile_for_mcmc(small_hierarchical(), (), {})
     return starting_positions(
         compiled, init, jax.random.key(0), num_chains, superchains, logdensity_fn
     ), logdensity_fn
@@ -37,7 +37,7 @@ def test_pathfinder_superchain_layout():
 
 
 def test_needs_logdensity():
-    compiled, _ = compile_for_mcmc(small_hierarchical(), (), {}, ())
+    compiled, _ = compile_for_mcmc(small_hierarchical(), (), {})
     with pytest.raises(ValueError, match="pathfinder"):
         starting_positions(compiled, "pathfinder", jax.random.key(0), 8)
 

@@ -162,8 +162,6 @@ class ChEES:
         at least 2 and divide ``num_chains`` into groups of at least 2. Pass
         ``result.superchain_ids`` to ``arviz.rhat_nested``, which needs at least
         4 draws per chain. None (default) starts every chain at its own point.
-    prior_factor_sites
-        Factor sites that belong to the prior (see :func:`compile_model`).
     progress_bar
         Show tqdm progress bars, updated about 20 times per phase once
         compilation ends. The first warmup phase has a bar only with
@@ -199,7 +197,6 @@ class ChEES:
         outlier_threshold: float = 20.0,
         restart_outliers: bool | str = "frozen",
         superchains: int | None = None,
-        prior_factor_sites: tuple[str, ...] = (),
         progress_bar: bool = False,
     ):
         self.superchain_size = check_superchains(num_chains, superchains)
@@ -235,7 +232,6 @@ class ChEES:
             raise ValueError("restart_outliers=True needs first_phase_fraction > 0.")
         self.outlier_threshold = outlier_threshold
         self.restart_outliers = restart_outliers
-        self.prior_factor_sites = tuple(prior_factor_sites)
         self.progress_bar = progress_bar
 
     def run(self, rng_key: jax.Array, *model_args, **model_kwargs) -> MCMCResult:
@@ -261,7 +257,7 @@ class ChEES:
         ``outlier_threshold``.
         """
         compiled, logdensity_fn = compile_for_mcmc(
-            self.model, model_args, model_kwargs, self.prior_factor_sites
+            self.model, model_args, model_kwargs
         )
         init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
         positions = starting_positions(

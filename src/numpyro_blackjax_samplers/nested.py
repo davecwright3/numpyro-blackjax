@@ -138,8 +138,8 @@ class NestedSampling:
 
     The prior and the likelihood are split as for
     :class:`~numpyro_blackjax_samplers.TemperedSMC`. Latent ``sample`` sites
-    are the prior. Observed sites and factor sites, except those in
-    ``prior_factor_sites``, are the likelihood. Every prior must be proper.
+    are the prior. Observed sites and factor sites are the likelihood. Every
+    prior must be proper.
 
     Each step costs ``num_delete * num_inner_steps`` slice steps of a few
     likelihood evaluations each. A run takes about ``num_live * H / num_delete``
@@ -174,8 +174,6 @@ class NestedSampling:
     max_steps
         Upper bound on the number of steps. A run that stops there warns and
         sets ``reached_max_steps`` in the result.
-    prior_factor_sites
-        Factor sites that belong to the prior (see :func:`compile_model`).
     progress_bar
         Show a tqdm bar with the step count, the evidence and ``dlogZ``.
     """
@@ -189,7 +187,6 @@ class NestedSampling:
         num_inner_steps: int | None = None,
         dlogZ: float = 0.01,
         max_steps: int = 100_000,
-        prior_factor_sites: tuple[str, ...] = (),
         progress_bar: bool = False,
     ):
         num_delete = max(num_live // 10, 1) if num_delete is None else num_delete
@@ -203,7 +200,6 @@ class NestedSampling:
         self.num_inner_steps = num_inner_steps
         self.dlogZ = dlogZ
         self.max_steps = max_steps
-        self.prior_factor_sites = tuple(prior_factor_sites)
         self.progress_bar = progress_bar
 
     def run(
@@ -217,7 +213,6 @@ class NestedSampling:
             self.model,
             model_args,
             model_kwargs,
-            prior_factor_sites=self.prior_factor_sites,
         )
         num_inner_steps = (
             max(10, 5 * compiled.dim)

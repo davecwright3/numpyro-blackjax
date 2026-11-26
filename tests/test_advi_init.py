@@ -12,7 +12,7 @@ from numpyro_blackjax_samplers.mcmc._run import compile_for_mcmc, starting_posit
 
 
 def points(init, n=256, superchains=None):
-    compiled, logdensity = compile_for_mcmc(gaussian, (), {}, ())
+    compiled, logdensity = compile_for_mcmc(gaussian, (), {})
     return starting_positions(
         compiled,
         init,

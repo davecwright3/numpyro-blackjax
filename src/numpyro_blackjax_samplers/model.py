@@ -96,12 +96,9 @@ def _is_latent(site: dict) -> bool:
     return site["type"] == "sample" and not site["is_observed"]
 
 
-def _role(site: dict, jacobian_sites: frozenset, prior_factor_sites: frozenset) -> str:
+def _role(site: dict, jacobian_sites: frozenset) -> str:
     """Which side of the tempering split a ``sample``-type site belongs to."""
-    name = site["name"]
-    if name in jacobian_sites or not site["is_observed"]:
-        return "prior"
-    if name in prior_factor_sites or site["infer"].get("smc_role") == "prior":
+    if site["name"] in jacobian_sites or not site["is_observed"]:
         return "prior"
     return "likelihood"
 
@@ -111,7 +108,6 @@ def compile_model(
     model_args: tuple = (),
     model_kwargs: dict | None = None,
     *,
-    prior_factor_sites: tuple[str, ...] = (),
     rng_key: jax.Array | None = None,
 ) -> CompiledModel:
     """Split a NumPyro model into prior and likelihood in unconstrained space.
@@ -122,11 +118,8 @@ def compile_model(
       their support transforms. NumPyro records those Jacobians as *observed*
       factor sites named ``_{name}_log_det``; they are matched by name against
       the model's latent sites and always kept on the prior side.
-    - **Likelihood:** observed ``sample`` sites and ``numpyro.factor`` sites.
-    - **Override:** an observed site goes to the prior side if its name is in
-      ``prior_factor_sites`` or it was created with
-      ``infer={"smc_role": "prior"}``. Such a prior cannot be sampled directly,
-      so ``sample_prior`` raises for these models.
+    - **Likelihood:** observed ``sample`` sites and ``numpyro.factor`` sites,
+      all of them. Write each prior term as a latent ``sample`` site.
 
     The split is only meaningful if the model's sample sites really are its
     prior. A model that samples one placeholder site and puts the true prior
@@ -146,14 +139,11 @@ def compile_model(
         A NumPyro model with static structure and continuous latent sites.
     model_args, model_kwargs
         Arguments the model is called with (including observed data).
-    prior_factor_sites
-        Names of observed/factor sites to assign to the prior side.
     rng_key
         Key used only to find one valid position (the ``prototype``).
     """
     model_kwargs = {} if model_kwargs is None else model_kwargs
     rng_key = jax.random.key(0) if rng_key is None else rng_key
-    prior_factor_sites_ = frozenset(prior_factor_sites)
 
     model_info = initialize_model(
         rng_key, model, model_args=model_args, model_kwargs=model_kwargs
@@ -170,15 +160,6 @@ def compile_model(
         raise ValueError(
             f"Discrete latent sites are not supported: {discrete}. "
             "Marginalise them out of the model first."
-        )
-
-    unknown = prior_factor_sites_ - {
-        k for k, s in model_trace.items() if s["type"] == "sample" and s["is_observed"]
-    }
-    if unknown:
-        raise ValueError(
-            f"prior_factor_sites {sorted(unknown)} are not observed or factor "
-            "sites of the model."
         )
 
     latent_names = tuple(latent_sites)
@@ -200,7 +181,7 @@ def compile_model(
         prior, likelihood = 0.0, 0.0
         prior_names, likelihood_names = [], []
         for name, log_prob in log_probs.items():
-            if _role(tr[name], jacobian_sites, prior_factor_sites_) == "prior":
+            if _role(tr[name], jacobian_sites) == "prior":
                 prior = prior + log_prob
                 prior_names.append(name)
             else:
@@ -230,9 +211,6 @@ def compile_model(
     for name, site in latent_sites.items():
         if isinstance(_base_distribution(site["fn"]), dist.ImproperUniform):
             not_samplable.append(f"'{name}' has an improper prior")
-    for name in prior_sites:
-        if name not in jacobian_sites and name not in latent_sites:
-            not_samplable.append(f"'{name}' is a factor assigned to the prior")
 
     def sample_prior(rng_key: jax.Array, num_samples: int) -> Position:
         if not_samplable:

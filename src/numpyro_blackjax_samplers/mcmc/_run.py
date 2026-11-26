@@ -14,7 +14,7 @@ from numpyro_blackjax_samplers.model import CompiledModel, compile_model
 
 
 def compile_for_mcmc(
-    model: Callable, model_args: tuple, model_kwargs: dict, prior_factor_sites: tuple
+    model: Callable, model_args: tuple, model_kwargs: dict
 ) -> tuple[CompiledModel, Callable]:
     """The compiled model and its log posterior density in unconstrained space.
 
@@ -23,9 +23,7 @@ def compile_for_mcmc(
     negative number, so a proposal into a bad region is rejected instead of
     putting a NaN into the adaptation.
     """
-    compiled = compile_model(
-        model, model_args, model_kwargs, prior_factor_sites=prior_factor_sites
-    )
+    compiled = compile_model(model, model_args, model_kwargs)
 
     def logdensity_fn(position):
         return compiled.tempered_logdensity_fn(position, 1.0)

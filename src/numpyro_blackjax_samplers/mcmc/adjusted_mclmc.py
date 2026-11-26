@@ -267,8 +267,6 @@ class AdjustedMCLMC:
         for nested R-hat. It must be at least 2 and split ``num_chains`` into
         groups of at least 2 chains, or the constructor raises ``ValueError``.
         The default, None, starts every chain at its own point.
-    prior_factor_sites
-        Factor sites that belong to the prior (see :func:`compile_model`).
     progress_bar
         Show tqdm bars for warmup and sampling.
     """
@@ -287,7 +285,6 @@ class AdjustedMCLMC:
         tune_trajectory: bool = True,
         init: Any = "advi",
         superchains: int | None = None,
-        prior_factor_sites: tuple[str, ...] = (),
         progress_bar: bool = False,
     ):
         self.superchain_size = check_superchains(num_chains, superchains)
@@ -304,7 +301,6 @@ class AdjustedMCLMC:
         self.metric = metric
         self.tune_trajectory = tune_trajectory
         self.init = init
-        self.prior_factor_sites = tuple(prior_factor_sites)
         self.progress_bar = progress_bar
 
     def run(self, rng_key: jax.Array, *model_args, **model_kwargs) -> MCMCResult:
@@ -316,7 +312,7 @@ class AdjustedMCLMC:
         the trajectory-length pilot.
         """
         compiled, logdensity_fn = compile_for_mcmc(
-            self.model, model_args, model_kwargs, self.prior_factor_sites
+            self.model, model_args, model_kwargs
         )
         init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
         positions = starting_positions(

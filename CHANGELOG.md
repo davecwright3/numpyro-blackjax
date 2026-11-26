@@ -13,4 +13,7 @@ until a release contains the SMC fixes merged after 1.7.1.
 - Removed `LAPS`, `MEADS` and `PersistentSMC`, which did not beat `ChEES` or
   `TemperedSMC` on the benchmarks. The git tag `archive/laps-meads-persistent` has
   their code.
+- Removed `prior_factor_sites` and the `infer={"smc_role": "prior"}` tag. Every
+  observed and factor site is now likelihood. A prior written as `numpyro.factor`
+  is treated as likelihood without a warning: write prior terms as `sample` sites.
 - Apache-2.0 licence.

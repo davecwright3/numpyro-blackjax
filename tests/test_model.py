@@ -8,6 +8,7 @@ from jax.flatten_util import ravel_pytree
 from numpyro.infer.util import initialize_model
 from scipy import stats
 
+import numpyro_blackjax_samplers as nbs
 from numpyro_blackjax_samplers import compile_model
 
 Y = jnp.array([0.3, -1.2, 2.1, 0.8, 1.5])
@@ -135,38 +136,39 @@ def test_logprior_is_normalised_in_unconstrained_space():
     np.testing.assert_allclose(jnp.trapezoid(density, grid), 1.0, rtol=1e-8)
 
 
-def prior_factor_model(y, tag):
+def tagged_factor_model(y):
     x = numpyro.sample("x", dist.Normal(0.0, 5.0))
-    infer = {"smc_role": "prior"} if tag else {}
-    with numpyro.handlers.infer_config(config_fn=lambda site: infer):
+    with numpyro.handlers.infer_config(config_fn=lambda site: {"smc_role": "prior"}):
         numpyro.factor("extra_prior", -0.5 * (x - 1.0) ** 2)
     numpyro.sample("y", dist.Normal(x, 1.0), obs=y)
 
 
-@pytest.mark.parametrize(
-    "tag, kwargs",
-    [(False, {"prior_factor_sites": ("extra_prior",)}), (True, {})],
-    ids=["by_name", "by_infer_tag"],
-)
-def test_prior_factor_override(tag, kwargs):
-    compiled = compile_model(prior_factor_model, (Y, tag), **kwargs)
-    assert "extra_prior" in compiled.prior_sites
-    assert compiled.likelihood_sites == ("y",)
-    z = {"x": jnp.asarray(0.4)}
-    expected = dist.Normal(0.0, 5.0).log_prob(0.4) - 0.5 * (0.4 - 1.0) ** 2
-    np.testing.assert_allclose(compiled.logprior_fn(z), expected, rtol=1e-12)
-    with pytest.raises(ValueError, match="factor assigned to the prior"):
-        compiled.sample_prior(jax.random.key(0), 4)
-
-
-def test_without_override_factor_stays_in_likelihood():
-    compiled = compile_model(prior_factor_model, (Y, False))
+def test_smc_role_tag_is_ignored():
+    # The tag was an override, removed before the first release. A factor is
+    # always likelihood, so the prior stays samplable.
+    compiled = compile_model(tagged_factor_model, (Y,))
     assert set(compiled.likelihood_sites) == {"extra_prior", "y"}
+    z = {"x": jnp.asarray(0.4)}
+    np.testing.assert_allclose(
+        compiled.logprior_fn(z), dist.Normal(0.0, 5.0).log_prob(0.4), rtol=1e-12
+    )
+    assert compiled.sample_prior(jax.random.key(0), 4)["x"].shape == (4,)
 
 
-def test_unknown_prior_factor_site_raises():
-    with pytest.raises(ValueError, match="not observed or factor"):
-        compile_model(real_model, (Y,), prior_factor_sites=("nope",))
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: compile_model(real_model, (Y,), prior_factor_sites=("y",)),
+        lambda: nbs.ChEES(real_model, prior_factor_sites=("y",)),
+        lambda: nbs.AdjustedMCLMC(real_model, prior_factor_sites=("y",)),
+        lambda: nbs.TemperedSMC(real_model, prior_factor_sites=("y",)),
+        lambda: nbs.NestedSampling(real_model, prior_factor_sites=("y",)),
+    ],
+    ids=["compile_model", "ChEES", "AdjustedMCLMC", "TemperedSMC", "NestedSampling"],
+)
+def test_prior_factor_sites_is_not_accepted(build):
+    with pytest.raises(TypeError, match="prior_factor_sites"):
+        build()
 
 
 def test_sample_prior_matches_the_prior():
