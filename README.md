@@ -199,6 +199,24 @@ Every prior must be proper. On the two-mode benchmarks the log Z scatter between
 0.05 to 0.40, against 0.03 to 0.05 for `TemperedSMC` with the global move
 (`benchmarks/results/nested_sampling.txt`). Use it as an independent check.
 
+## ArviZ
+
+`ChEES` and `AdjustedMCLMC` results convert to an ArviZ `DataTree` through
+`arviz.from_numpyro`, with every keyword it takes:
+
+```python
+import arviz as az
+
+result = ChEES(model, num_chains=64, extra_fields=("lp",)).run(jax.random.key(0), y)
+tree = az.from_numpyro(result.to_arviz_adapter(), log_likelihood=True)
+```
+
+The `sample_stats` group holds `acceptance_rate`, `diverging` and `n_steps`. As in
+NumPyro, other per-draw stats are recorded only on request. `extra_fields=("lp",)` adds
+`lp`, the log posterior density up to a constant in unconstrained space, including the
+log-Jacobian of the constraining transforms. SMC and nested sampling results do not
+convert yet.
+
 ## Examples and benchmarks
 
 - `examples/` has short scripts: ChEES on eight schools, TemperedSMC on a mixture, a

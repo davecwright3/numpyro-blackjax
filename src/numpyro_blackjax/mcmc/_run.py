@@ -335,6 +335,20 @@ def _direct_positions(compiled: CompiledModel, init: Any, rng_key, num_points: i
     return jax.tree.map(lambda x: x[0], initial_particles(init, rng_key, 1, num_points))
 
 
+EXTRA_FIELDS = ("lp",)  # per-draw stats recorded only on request
+
+
+def check_extra_fields(extra_fields) -> tuple[str, ...]:
+    """Validate ``extra_fields``; return it as a tuple of names."""
+    extra_fields = tuple(extra_fields)
+    unknown = [f for f in extra_fields if f not in EXTRA_FIELDS]
+    if unknown:
+        raise ValueError(
+            f"Unknown extra_fields {unknown}; the allowed names are {EXTRA_FIELDS}."
+        )
+    return extra_fields
+
+
 def sample_chains(
     rng_key: jax.Array,
     step_fn: Callable,
@@ -342,6 +356,7 @@ def sample_chains(
     num_samples: int,
     thinning: int,
     progress=None,
+    extra_fields: tuple[str, ...] = (),
 ) -> tuple[Any, tuple]:
     """Run all chains with a fixed kernel and keep every ``thinning``-th state.
 
@@ -349,6 +364,8 @@ def sample_chains(
     ``(num_chains, num_samples)``. The tuple holds the positions of the kept
     draws and, over the transitions behind each kept draw, the mean
     acceptance rate, a flag for any divergence and the total leapfrog steps.
+    Its last item is a dict of the requested ``extra_fields`` at the kept
+    draws: ``"lp"`` is the state's log density.
     ``progress`` is a :class:`~numpyro_blackjax._progress.Progress`.
     """
     num_chains = jax.tree.leaves(states.position)[0].shape[0]
@@ -366,9 +383,11 @@ def sample_chains(
         )
         if progress is not None:
             progress.steps("sampling", i, num_samples, accept=accept.mean())
-        return states, (states.position, accept.mean(0), divergent.any(0), steps.sum(0))
+        extras = {"lp": states.logdensity} if "lp" in extra_fields else {}
+        kept = (states.position, accept.mean(0), divergent.any(0), steps.sum(0))
+        return states, (*kept, extras)
 
-    states, (positions, accept, divergent, steps) = jax.lax.scan(
+    states, (positions, accept, divergent, steps, extras) = jax.lax.scan(
         draw, states, (jnp.arange(num_samples), jax.random.split(rng_key, num_samples))
     )
 
@@ -380,4 +399,5 @@ def sample_chains(
         chains_first(accept),
         chains_first(divergent),
         chains_first(steps),
+        jax.tree.map(chains_first, extras),
     )

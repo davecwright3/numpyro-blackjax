@@ -159,6 +159,12 @@ class MCMCResult:
     superchain_size
         Chains per superchain when the sampler ran with ``superchains``, else
         None; see :attr:`superchain_ids`.
+    extra_fields
+        The per-draw stats requested with the sampler's ``extra_fields``, each
+        of shape ``(num_chains, num_samples)``. Empty by default.
+    model, model_args, model_kwargs
+        The model and the arguments ``run`` passed to it, for
+        :meth:`to_arviz_adapter`.
     """
 
     positions: Any
@@ -171,6 +177,10 @@ class MCMCResult:
     _constrain: Callable = dataclasses.field(repr=False)
     num_warmup_gradients: Any = None
     superchain_size: int | None = None
+    extra_fields: dict = dataclasses.field(default_factory=dict)
+    model: Callable | None = dataclasses.field(default=None, repr=False)
+    model_args: tuple = dataclasses.field(default=(), repr=False)
+    model_kwargs: dict = dataclasses.field(default_factory=dict, repr=False)
 
     @property
     def num_chains(self) -> int:
@@ -211,6 +221,18 @@ class MCMCResult:
             return samples
         shape = (self.num_chains, self.num_samples)
         return jax.tree.map(lambda x: x.reshape(shape + x.shape[1:]), samples)
+
+    def to_arviz_adapter(self):
+        """An adapter for ``arviz.from_numpyro``.
+
+        Use it as ``arviz.from_numpyro(result.to_arviz_adapter(), ...)``; every
+        keyword of ``from_numpyro`` works, such as ``log_likelihood=True``. The
+        sample stats are ``acceptance_rate``, ``diverging``, ``n_steps`` and the
+        recorded :attr:`extra_fields`.
+        """
+        from numpyro_blackjax._arviz import MCMCResultAdapter
+
+        return MCMCResultAdapter(self)
 
     def summary(self, sites=None, prob: float = 0.9) -> dict:
         """Return ``numpyro.diagnostics.summary`` of the constrained draws.

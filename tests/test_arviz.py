@@ -1,0 +1,79 @@
+"""Export of MCMC results to ArviZ through arviz.from_numpyro."""
+
+import arviz as az
+import jax
+import jax.numpy as jnp
+import numpy as np
+import numpyro
+import numpyro.distributions as dist
+import pytest
+from numpyro.infer import log_likelihood
+
+from numpyro_blackjax import AdjustedMCLMC, ChEES
+
+Y = jnp.array([0.3, -1.2, 2.1, 0.8])
+SCALE = 1.5
+
+
+def model(y, scale=1.0):
+    mu = numpyro.sample("mu", dist.Normal(0.0, 3.0))
+    sigma = numpyro.sample("sigma", dist.HalfNormal(2.0))
+    with numpyro.plate("g", y.shape[0]):
+        theta = numpyro.sample("theta", dist.Normal(mu, sigma))
+        numpyro.sample("y", dist.Normal(theta, scale), obs=y)
+
+
+SAMPLERS = {"chees": ChEES, "amclmc": AdjustedMCLMC}
+
+
+def run(name, key=0, **kw):
+    kw = {"num_chains": 8, "num_warmup": 100, "num_samples": 20, "init": "prior"} | kw
+    # scale goes in as a keyword, so the adapter must carry model kwargs
+    return SAMPLERS[name](model, **kw).run(jax.random.key(key), Y, scale=SCALE)
+
+
+@pytest.mark.parametrize("name", SAMPLERS)
+def test_posterior_and_observed(name):
+    result = run(name)
+    tree = az.from_numpyro(result.to_arviz_adapter())
+    post = tree["posterior"]
+    samples = result.get_samples(group_by_chain=True)
+    assert set(post.data_vars) == set(samples)
+    for site, value in samples.items():
+        np.testing.assert_array_equal(post[site].values, np.asarray(value))
+    assert post["theta"].dims == ("chain", "draw", "g")
+    np.testing.assert_array_equal(tree["observed_data"]["y"].values, np.asarray(Y))
+
+
+@pytest.mark.parametrize("name", SAMPLERS)
+def test_log_likelihood(name):
+    result = run(name, key=1)
+    tree = az.from_numpyro(result.to_arviz_adapter(), log_likelihood=True)
+    expected = log_likelihood(
+        model,
+        result.get_samples(group_by_chain=True),
+        Y,
+        scale=SCALE,
+        batch_ndims=2,
+    )["y"]
+    np.testing.assert_array_equal(
+        tree["log_likelihood"]["y"].values, np.asarray(expected)
+    )
+
+
+@pytest.mark.parametrize("name", SAMPLERS)
+@pytest.mark.parametrize("extra", [(), ("lp",)])
+def test_sample_stats(name, extra):
+    result = run(name, key=2, extra_fields=extra)
+    stats = az.from_numpyro(result.to_arviz_adapter())["sample_stats"]
+    expected = {
+        "acceptance_rate": result.acceptance_rate,
+        "diverging": result.is_divergent,
+        "n_steps": result.num_integration_steps,
+    }
+    if extra:
+        expected["lp"] = result.extra_fields["lp"]
+    assert set(stats.data_vars) == set(expected)
+    for name_, value in expected.items():
+        assert stats[name_].dims == ("chain", "draw")
+        np.testing.assert_array_equal(stats[name_].values, np.asarray(value))

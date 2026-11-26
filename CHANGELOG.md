@@ -16,4 +16,6 @@ until a release contains the SMC fixes merged after 1.7.1.
 - Removed `prior_factor_sites` and the `infer={"smc_role": "prior"}` tag. Every
   observed and factor site is now likelihood. A prior written as `numpyro.factor`
   is treated as likelihood without a warning: write prior terms as `sample` sites.
+- `MCMCResult.to_arviz_adapter()` for `arviz.from_numpyro`, and `extra_fields=("lp",)`
+  on `ChEES` and `AdjustedMCLMC` to record the log posterior density of each draw.
 - Apache-2.0 licence.

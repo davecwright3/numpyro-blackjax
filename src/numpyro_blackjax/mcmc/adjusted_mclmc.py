@@ -18,6 +18,7 @@ from blackjax.optimizers.dual_averaging import dual_averaging
 from numpyro_blackjax._progress import Progress
 from numpyro_blackjax.geometry import fisher_diag
 from numpyro_blackjax.mcmc._run import (
+    check_extra_fields,
     check_superchains,
     compile_for_mcmc,
     flatten_positions,
@@ -267,6 +268,9 @@ class AdjustedMCLMC:
         for nested R-hat. It must be at least 2 and split ``num_chains`` into
         groups of at least 2 chains, or the constructor raises ``ValueError``.
         The default, None, starts every chain at its own point.
+    extra_fields
+        Per-draw stats to record in ``result.extra_fields``; see
+        :class:`~numpyro_blackjax.ChEES`.
     progress_bar
         Show tqdm bars for warmup and sampling.
     """
@@ -285,8 +289,10 @@ class AdjustedMCLMC:
         tune_trajectory: bool = True,
         init: Any = "advi",
         superchains: int | None = None,
+        extra_fields: tuple[str, ...] = (),
         progress_bar: bool = False,
     ):
+        self.extra_fields = check_extra_fields(extra_fields)
         self.superchain_size = check_superchains(num_chains, superchains)
         self.superchains = superchains
         self.model = model
@@ -405,6 +411,7 @@ class AdjustedMCLMC:
                 self.num_samples,
                 self.thinning,
                 progress,
+                self.extra_fields,
             )
             parameters = {
                 "step_size": step_size,
@@ -420,7 +427,7 @@ class AdjustedMCLMC:
             )
         finally:
             progress.close()
-        positions, accept, divergent, steps = draws
+        positions, accept, divergent, steps, extras = draws
         return MCMCResult(
             positions=unflatten_draws(positions),
             acceptance_rate=accept,
@@ -432,4 +439,8 @@ class AdjustedMCLMC:
             _constrain=compiled.constrain,
             superchain_size=self.superchain_size,
             num_warmup_gradients=float(gradients),
+            extra_fields=extras,
+            model=self.model,
+            model_args=model_args,
+            model_kwargs=model_kwargs,
         )

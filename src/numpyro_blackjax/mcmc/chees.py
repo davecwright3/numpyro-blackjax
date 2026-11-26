@@ -18,6 +18,7 @@ from numpyro_blackjax.mcmc._chees_warmup import (
     within_chain_chees_warmup,
 )
 from numpyro_blackjax.mcmc._run import (
+    check_extra_fields,
     check_superchains,
     compile_for_mcmc,
     flatten_positions,
@@ -179,6 +180,11 @@ class ChEES:
         at least 2 and divide ``num_chains`` into groups of at least 2. Pass
         ``result.superchain_ids`` to ``arviz.rhat_nested``, which needs at least
         4 draws per chain. None (default) starts every chain at its own point.
+    extra_fields
+        Per-draw stats to record in ``result.extra_fields``, beyond the ones
+        always recorded. The one name is ``"lp"``: the log posterior density, up
+        to a constant, in unconstrained space, including the log-Jacobian of the
+        constraining transforms. Other names raise ``ValueError``.
     progress_bar
         Show tqdm progress bars, updated about 20 times per phase once
         compilation ends. The warmup phases have bars only with
@@ -212,8 +218,10 @@ class ChEES:
         outlier_threshold: float = 20.0,
         restart_outliers: bool | str = "frozen",
         superchains: int | None = None,
+        extra_fields: tuple[str, ...] = (),
         progress_bar: bool = False,
     ):
+        self.extra_fields = check_extra_fields(extra_fields)
         self.superchain_size = check_superchains(num_chains, superchains)
         self.superchains = superchains
         if warmup not in WARMUPS:
@@ -431,6 +439,7 @@ class ChEES:
                 self.num_samples,
                 self.thinning,
                 progress,
+                self.extra_fields,
             )
             (num_leapfrog_steps,) = parameters["integration_steps_params"]
             tuned = {
@@ -456,7 +465,7 @@ class ChEES:
             )
         finally:
             progress.close()
-        positions, accept, divergent, steps = draws
+        positions, accept, divergent, steps, extras = draws
         positions = unflatten_draws(positions)
         # an independent first phase leaves NaN in the trace for unused extensions
         ran = jnp.isfinite(warmup_step_size)
@@ -501,4 +510,8 @@ class ChEES:
             _constrain=compiled.constrain,
             superchain_size=self.superchain_size,
             num_warmup_gradients=float(warmup_gradients),
+            extra_fields=extras,
+            model=self.model,
+            model_args=model_args,
+            model_kwargs=model_kwargs,
         )
