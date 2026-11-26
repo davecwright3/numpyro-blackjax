@@ -33,9 +33,12 @@ def main():
     p.add_argument("slug")
     p.add_argument("--question", default=None)
     p.add_argument("--allow-dirty", action="store_true")
-    p.add_argument("command", nargs=argparse.REMAINDER)
-    a = p.parse_args()
-    command = a.command[1:] if a.command[:1] == ["--"] else a.command
+    argv = sys.argv[1:]
+    if "--" not in argv:
+        sys.exit("usage: record_run.py <slug> [options] -- <command ...>")
+    split = argv.index("--")
+    a = p.parse_args(argv[:split])
+    command = argv[split + 1 :]
     dirty = bool(git("status", "--porcelain", "--untracked-files=no").strip())
     if dirty and not a.allow_dirty:
         sys.exit("Working tree is dirty: commit first, or pass --allow-dirty.")
