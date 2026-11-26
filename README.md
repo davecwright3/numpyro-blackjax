@@ -91,7 +91,7 @@ trajectory length and metric. The metric is the within-chain variance averaged o
 chains, so the spread between unconverged chains does not widen it. Blackjax's own ChEES
 warmup shares the step size and pools the metric from the start. From a dispersed start on
 hierarchical models that gave step sizes 100 to 10,000 times too small.
-`first_phase="ensemble"` and `mass_matrix="diagonal"` restore Blackjax's behaviour.
+`warmup="blackjax"` runs Blackjax's own warmup instead.
 
 Options worth knowing:
 

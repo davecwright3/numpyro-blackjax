@@ -20,7 +20,7 @@ from numpyro_blackjax_samplers.geometry import fisher_diag
 from numpyro_blackjax_samplers.mcmc._run import (
     check_superchains,
     compile_for_mcmc,
-    flatten_if_needed,
+    flatten_positions,
     sample_chains,
     starting_positions,
 )
@@ -319,11 +319,10 @@ class AdjustedMCLMC:
             init_key,
             self.num_chains,
             self.superchains,
-            logdensity_fn,
-            (self.model, model_args, model_kwargs),
+            model_call=(self.model, model_args, model_kwargs),
         )
-        logdensity_fn, positions, unflatten_draws = flatten_if_needed(
-            compiled, logdensity_fn, positions, force=True
+        logdensity_fn, positions, unflatten_draws = flatten_positions(
+            compiled, logdensity_fn, positions
         )
         if positions.shape[1] < 2:
             raise ValueError(

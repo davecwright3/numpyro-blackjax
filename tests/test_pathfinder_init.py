@@ -2,7 +2,6 @@
 
 import jax
 import numpy as np
-import pytest
 from test_outliers import small_hierarchical
 
 from numpyro_blackjax_samplers import ChEES
@@ -12,7 +11,7 @@ from numpyro_blackjax_samplers.mcmc._run import compile_for_mcmc, starting_posit
 def positions(init, superchains=None, num_chains=32):
     compiled, logdensity_fn = compile_for_mcmc(small_hierarchical(), (), {})
     return starting_positions(
-        compiled, init, jax.random.key(0), num_chains, superchains, logdensity_fn
+        compiled, init, jax.random.key(0), num_chains, superchains
     ), logdensity_fn
 
 
@@ -34,12 +33,6 @@ def test_pathfinder_superchain_layout():
     mu = np.asarray(pf["mu"]).reshape(4, 8)
     assert np.all(mu == mu[:, :1])
     assert len(np.unique(mu[:, 0])) == 4
-
-
-def test_needs_logdensity():
-    compiled, _ = compile_for_mcmc(small_hierarchical(), (), {})
-    with pytest.raises(ValueError, match="pathfinder"):
-        starting_positions(compiled, "pathfinder", jax.random.key(0), 8)
 
 
 def test_chees_from_pathfinder():

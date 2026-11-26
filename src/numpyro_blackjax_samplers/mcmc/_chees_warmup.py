@@ -29,6 +29,7 @@ import jax.numpy as jnp
 import numpy as np
 from blackjax.adaptation import chees_adaptation as bj
 from blackjax.adaptation.metric_buffers import MomentBlock
+from blackjax.base import AdaptationAlgorithm
 from blackjax.mcmc import dynamic_hmc, hmc
 from blackjax.optimizers.dual_averaging import dual_averaging
 
@@ -41,7 +42,12 @@ from numpyro_blackjax_samplers._compat import (
     recompute_eig_state,
 )
 
-__all__ = ["independent_warmup", "settle_chains", "within_chain_chees_warmup"]
+__all__ = [
+    "SettledChains",
+    "independent_warmup",
+    "settle_chains",
+    "within_chain_chees_warmup",
+]
 
 # Smallest number of draws per chain before a chain's variance is used.
 MIN_DRAWS_PER_CHAIN = 10
@@ -61,6 +67,19 @@ class WarmupTrace(NamedTuple):
 
     info: _Info
     adaptation_state: _AdaptState
+
+
+class SettledChains(NamedTuple):
+    """Result of :func:`settle_chains`."""
+
+    states: hmc.HMCState  # final states
+    step_sizes: jax.Array  # (C,) per chain
+    inverse_mass_matrices: jax.Array  # (C, D) per chain
+    extensions: jax.Array  # extra blocks run
+    gradients: jax.Array  # (C,) per chain
+    last_acceptance: jax.Array  # (C,) mean over the last half of the last block
+    acceptance: jax.Array  # per transition, mean over chains; NaN after the last block
+    step_size: jax.Array  # per transition, median over chains; NaN after the last block
 
 
 class _Moments(NamedTuple):
@@ -265,16 +284,7 @@ def settle_chains(
     decides. One loop body runs all blocks, so the compiled program holds a
     single copy of this phase's kernel.
 
-    Returns a dict with these keys:
-
-    - ``states``: the final states.
-    - ``step_sizes``, ``inverse_mass_matrices``: per chain.
-    - ``extensions``: the number of extra blocks run.
-    - ``gradients``: per chain.
-    - ``last_acceptance``: per chain, the mean over the last half of the
-      last block.
-    - ``acceptance``, ``step_size``: per transition, the mean acceptance
-      and median step size over chains, NaN after the last block run."""
+    Returns a :class:`SettledChains`."""
     num_chains, num_dim = positions.shape
     block = max(num_steps // 2, 1)
     max_blocks = 2 + max_extensions
@@ -334,16 +344,9 @@ def settle_chains(
     i, states, steps, imms, grads, last_acc, acc_trace, step_trace = jax.lax.while_loop(
         cond, body, carry
     )
-    return {
-        "states": states,
-        "step_sizes": steps,
-        "inverse_mass_matrices": imms,
-        "extensions": i - 2,
-        "gradients": grads,
-        "last_acceptance": last_acc,
-        "acceptance": acc_trace,
-        "step_size": step_trace,
-    }
+    return SettledChains(
+        states, steps, imms, i - 2, grads, last_acc, acc_trace, step_trace
+    )
 
 
 def within_chain_chees_warmup(
@@ -369,9 +372,9 @@ def within_chain_chees_warmup(
     ``length_floor`` applies Blackjax's trajectory-length floor, computed from
     the averaged within-chain covariance.
 
-    Returns an object with a method ``run(rng_key, positions, step_size, optim,
-    num_steps, *, max_sampling_steps=1000, initial_states=None, progress=None)``,
-    which returns ``((states, parameters), trace)``. ``trace`` has
+    Returns a Blackjax ``AdaptationAlgorithm`` whose ``run(rng_key, positions,
+    step_size, optim, num_steps, *, max_sampling_steps=1000, initial_states=None,
+    progress=None)`` returns ``((states, parameters), trace)``. ``trace`` has
     ``trace.info.acceptance_rate``, ``trace.info.num_integration_steps`` and
     ``trace.adaptation_state.step_size``, per step. Positions are flat
     ``(num_chains, num_dim)`` arrays. ``initial_states`` reuses the log
@@ -558,4 +561,4 @@ def within_chain_chees_warmup(
         }
         return (states, parameters), trace
 
-    return type("WithinChainCheesWarmup", (), {"run": staticmethod(run)})()
+    return AdaptationAlgorithm(run)

@@ -1,4 +1,4 @@
-"""ChEES with mass_matrix="within_chain" (mcmc/_chees_warmup.py)."""
+"""ChEES with warmup="per_chain": the within-chain metric (mcmc/_chees_warmup.py)."""
 
 from typing import Any
 
@@ -18,7 +18,6 @@ def test_within_chain_gaussian():
         num_chains=64,
         num_warmup=500,
         num_samples=300,
-        mass_matrix="within_chain",
     ).run(jax.random.key(0))
     x = np.asarray(result.get_samples()["x"])
     _, cov = gaussian_posterior()
@@ -42,8 +41,8 @@ def test_within_chain_ignores_spread_between_modes():
         num_chains=64, num_warmup=300, num_samples=50, init="prior"
     )
     pooled, within = (
-        ChEES(mix.model, mass_matrix=mm, **kwargs).run(jax.random.key(0))
-        for mm in ("diagonal", "within_chain")
+        ChEES(mix.model, warmup=w, **kwargs).run(jax.random.key(0))
+        for w in ("blackjax", "per_chain")
     )
     sd = float(mix.posterior_sds[0])
     assert float(jnp.median(within.parameters["inverse_mass_matrix"])) == pytest.approx(
@@ -61,6 +60,6 @@ def test_within_chain_ignores_spread_between_modes():
         )
 
 
-def test_mass_matrix_validation():
-    with pytest.raises(ValueError, match="within_chain"):
-        ChEES(gaussian, mass_matrix="dense")
+def test_warmup_validation():
+    with pytest.raises(ValueError, match="per_chain"):
+        ChEES(gaussian, warmup="dense")

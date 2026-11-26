@@ -14,45 +14,38 @@ from numpyro_blackjax_samplers.geometry import ravel_particles
 from numpyro_blackjax_samplers.model import CompiledModel, compile_model
 
 
-def compile_for_mcmc(
-    model: Callable, model_args: tuple, model_kwargs: dict
-) -> tuple[CompiledModel, Callable]:
-    """The compiled model and its log posterior density in unconstrained space.
+def posterior_logdensity(compiled: CompiledModel) -> Callable:
+    """The log posterior density in unconstrained space.
 
-    The density is ``tempered_logdensity_fn(x, 1)``, which makes one pass
-    through the model. It replaces a non-finite likelihood with a large
-    negative number, so a proposal into a bad region is rejected instead of
-    putting a NaN into the adaptation.
+    It is ``tempered_logdensity_fn(x, 1)``, which makes one pass through the
+    model. It replaces a non-finite likelihood with a large negative number,
+    so a proposal into a bad region is rejected instead of putting a NaN into
+    the adaptation.
     """
-    compiled = compile_model(model, model_args, model_kwargs)
 
     def logdensity_fn(position):
         return compiled.tempered_logdensity_fn(position, 1.0)
 
-    return compiled, logdensity_fn
+    return logdensity_fn
 
 
-def flatten_if_needed(
-    compiled: CompiledModel,
-    logdensity_fn: Callable,
-    positions: Any,
-    force: bool = False,
-):
-    """Flatten positions to one vector per chain when Blackjax needs it.
+def compile_for_mcmc(
+    model: Callable, model_args: tuple, model_kwargs: dict
+) -> tuple[CompiledModel, Callable]:
+    """The compiled model and its :func:`posterior_logdensity`."""
+    compiled = compile_model(model, model_args, model_kwargs)
+    return compiled, posterior_logdensity(compiled)
+
+
+def flatten_positions(compiled: CompiledModel, logdensity_fn: Callable, positions: Any):
+    """Run the chains on one flat vector each.
 
     Blackjax's ChEES adaptation assumes every position leaf is at most a
-    vector per chain. With a site of two or more dimensions per chain,
-    ``chees_adaptation`` fails to broadcast. This function runs such models on
-    one flat vector per chain. Other models are left unchanged, so their
-    random streams and results do not change. ``force=True`` flattens every
-    model.
+    vector per chain, and the warmups here estimate metrics on flat vectors.
 
-    Returns ``(logdensity_fn, positions, unflatten_draws)``.
-    ``unflatten_draws`` maps leaves ``(chains, samples, D)`` back to sites."""
-    if not force and all(jnp.ndim(x) <= 1 for x in jax.tree.leaves(compiled.prototype)):
-        return logdensity_fn, positions, lambda draws: draws
+    Returns ``(logdensity_fn, positions, unflatten_draws)``. ``unflatten_draws``
+    maps leaves ``(chains, samples, D)`` back to sites."""
     _, unravel = ravel_pytree(compiled.prototype)
-    flat = ravel_particles(positions)
 
     def flat_logdensity(x):
         return logdensity_fn(unravel(x))
@@ -60,7 +53,7 @@ def flatten_if_needed(
     def unflatten_draws(draws):
         return jax.vmap(jax.vmap(unravel))(draws)
 
-    return flat_logdensity, flat, unflatten_draws
+    return flat_logdensity, ravel_particles(positions), unflatten_draws
 
 
 def outlier_chains(logdensity: jax.Array, threshold: float) -> jax.Array:
@@ -140,7 +133,6 @@ PATHFINDER_FTOL = 1e-12
 
 def pathfinder_positions(
     compiled: CompiledModel,
-    logdensity_fn: Callable | None,
     rng_key: jax.Array,
     num_points: int,
     num_paths: int,
@@ -158,6 +150,7 @@ def pathfinder_positions(
     mass matrix from settled chains."""
     from blackjax.vi import pathfinder
 
+    logdensity_fn = posterior_logdensity(compiled)
     start_key, path_key, draw_key = jax.random.split(rng_key, 3)
     starts = _direct_positions(compiled, "uniform", start_key, num_paths)
     _, unravel = ravel_pytree(compiled.prototype)
@@ -209,7 +202,6 @@ def svi_positions(
     model_call: tuple[Callable, tuple, dict],
     guide: Any,
     compiled: CompiledModel,
-    logdensity_fn: Callable,
     rng_key: jax.Array,
     num_points: int,
 ) -> Any:
@@ -256,7 +248,7 @@ def svi_positions(
     draws = guide.sample_posterior(draw_key, params, sample_shape=(num_points,))
     x = jax.vmap(unconstrain)({k: draws[k] for k in latent})
     center = unconstrain(guide.median(params))
-    ok = jnp.isfinite(jax.vmap(logdensity_fn)(x))
+    ok = jnp.isfinite(jax.vmap(posterior_logdensity(compiled))(x))
     ok &= jnp.all(
         jnp.stack(
             [
@@ -288,7 +280,6 @@ def starting_positions(
     rng_key: jax.Array,
     num_chains: int,
     superchains: int | None = None,
-    logdensity_fn: Callable | None = None,
     model_call: tuple[Callable, tuple, dict] | None = None,
 ) -> Any:
     """Starting positions with leaves ``(num_chains, ...)``.
@@ -296,16 +287,14 @@ def starting_positions(
     See the samplers' ``init`` parameter for the choices. With
     ``superchains=K``, K points are drawn. With M = num_chains // K, chains
     ``k*M .. (k+1)*M - 1`` all start at point k, the layout nested R-hat
-    needs. ``init="pathfinder"`` needs ``logdensity_fn``. With superchains,
+    needs. With superchains and ``init="pathfinder"``,
     each superchain's point comes from its own path. ``"advi"`` and
-    autoguides need ``logdensity_fn`` and ``model_call``, or this function
-    raises ``ValueError``.
+    autoguides need ``model_call``, ``(model, model_args, model_kwargs)``, or
+    this function raises ``ValueError``.
     """
     is_pathfinder = isinstance(init, str) and init == "pathfinder"
-    if is_pathfinder and logdensity_fn is None:
-        raise ValueError("init='pathfinder' needs the log density.")
-    if _is_svi_init(init) and (model_call is None or logdensity_fn is None):
-        raise ValueError(f"init={init!r} needs the model and its log density.")
+    if _is_svi_init(init) and model_call is None:
+        raise ValueError(f"init={init!r} needs the model (model_call).")
     num_points = num_chains if superchains is None else superchains
     if is_pathfinder:
         num_paths = (
@@ -313,13 +302,9 @@ def starting_positions(
             if superchains is None
             else superchains
         )
-        points = pathfinder_positions(
-            compiled, logdensity_fn, rng_key, num_points, num_paths
-        )
+        points = pathfinder_positions(compiled, rng_key, num_points, num_paths)
     elif _is_svi_init(init):
-        points = svi_positions(
-            model_call, init, compiled, logdensity_fn, rng_key, num_points
-        )
+        points = svi_positions(model_call, init, compiled, rng_key, num_points)
     else:
         points = _direct_positions(compiled, init, rng_key, num_points)
     if superchains is None:

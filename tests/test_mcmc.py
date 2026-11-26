@@ -55,6 +55,9 @@ SAMPLERS = {
     "chees": lambda model, **kw: ChEES(
         model, num_chains=64, num_warmup=500, num_samples=250, **kw
     ),
+    "chees_blackjax": lambda model, **kw: ChEES(
+        model, num_chains=64, num_warmup=500, num_samples=250, warmup="blackjax", **kw
+    ),
     "amclmc": lambda model, **kw: AdjustedMCLMC(
         model, num_chains=64, num_warmup=1000, num_samples=500, **kw
     ),

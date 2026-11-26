@@ -71,8 +71,7 @@ def test_trapped_chains_warn_and_restart_fixes(restart):
         num_chains=32,
         num_warmup=500,
         num_samples=500,
-        mass_matrix="diagonal",
-        first_phase="ensemble",
+        warmup="blackjax",
         init="uniform",
     )
     with pytest.warns(UserWarning, match="started sampling"):
