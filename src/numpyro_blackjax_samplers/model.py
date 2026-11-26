@@ -17,7 +17,6 @@ import jax.numpy as jnp
 import numpy as np
 import numpyro.distributions as dist
 from numpyro import handlers
-from numpyro.infer import Predictive
 from numpyro.infer.util import (
     compute_log_probs,
     constrain_fn,
@@ -29,7 +28,7 @@ from numpyro_blackjax_samplers._compat import jacobian_site_name, unconstrain_re
 
 __all__ = ["CompiledModel", "compile_model", "compile_path"]
 
-#: Draws constrained per vectorised chunk in CompiledModel.constrain.
+#: Draws per vectorised chunk in CompiledModel.constrain and .sample_prior.
 CONSTRAIN_BATCH_SIZE = 4096
 
 Position = dict[str, jax.Array]
@@ -242,16 +241,24 @@ def compile_model(
                 + "; ".join(not_samplable)
                 + ". Supply initial particles and a reference density instead."
             )
-        predictive = Predictive(
-            model,
-            num_samples=num_samples,
-            return_sites=list(latent_names),
-            parallel=True,
+        keys = jax.random.split(rng_key, num_samples)
+        return draw_prior_chunked(keys)
+
+    def draw_prior_one(rng_key: jax.Array) -> Position:
+        tr = handlers.trace(handlers.seed(model, rng_key)).get_trace(
+            *model_args, **model_kwargs
         )
-        constrained = predictive(rng_key, *model_args, **model_kwargs)
-        return jax.vmap(
-            lambda params: unconstrain_fn(model, model_args, model_kwargs, params)
-        )(constrained)
+        params = {name: tr[name]["value"] for name in latent_names}
+        return unconstrain_fn(model, model_args, model_kwargs, params)
+
+    # Jitted and chunked, like constrain below. Drawing from the prior runs the
+    # whole model, likelihood factors included; under jit XLA drops the unused
+    # likelihood values, and lax.map bounds what is left by the chunk size.
+    # (An eager vmap over every draw, as Predictive does, evaluates the
+    # likelihood for all draws at once and runs out of memory.)
+    draw_prior_chunked = jax.jit(
+        lambda keys: jax.lax.map(draw_prior_one, keys, batch_size=CONSTRAIN_BATCH_SIZE)
+    )
 
     # ---- back to constrained space ---------------------------------------
 
