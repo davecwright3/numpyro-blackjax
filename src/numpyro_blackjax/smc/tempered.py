@@ -248,4 +248,7 @@ class TemperedSMC:
             reached_max_steps=reached_max_steps,
             history=history,
             _constrain=compiled.constrain,
+            model=self.model,
+            model_args=model_args,
+            model_kwargs=model_kwargs,
         )

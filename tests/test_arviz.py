@@ -9,7 +9,7 @@ import numpyro.distributions as dist
 import pytest
 from numpyro.infer import log_likelihood
 
-from numpyro_blackjax import AdjustedMCLMC, ChEES
+from numpyro_blackjax import AdjustedMCLMC, ChEES, NestedSampling, TemperedSMC
 
 Y = jnp.array([0.3, -1.2, 2.1, 0.8])
 SCALE = 1.5
@@ -77,3 +77,88 @@ def test_sample_stats(name, extra):
     for name_, value in expected.items():
         assert stats[name_].dims == ("chain", "draw")
         np.testing.assert_array_equal(stats[name_].values, np.asarray(value))
+
+
+# --- tempered SMC and nested sampling ---
+
+
+@pytest.fixture(scope="module")
+def nested():
+    return NestedSampling(model, num_live=200).run(jax.random.key(4), Y, scale=SCALE)
+
+
+@pytest.fixture(scope="module")
+def smc():
+    return TemperedSMC(model, num_particles=256, num_independent_runs=2).run(
+        jax.random.key(5), Y, scale=SCALE
+    )
+
+
+def test_nested_group_by_chain(nested):
+    key = jax.random.key(6)
+    flat = nested.get_samples(key, 50)
+    grouped = nested.get_samples(key, 50, group_by_chain=True)
+    for site, value in flat.items():
+        np.testing.assert_array_equal(
+            np.asarray(grouped[site]), np.asarray(value)[None]
+        )
+
+
+def test_nested_posterior(nested):
+    key = jax.random.key(7)
+    post = az.from_numpyro(nested.to_arviz_adapter(key, 50))["posterior"]
+    samples = nested.get_samples(key, 50, group_by_chain=True)
+    assert set(post.data_vars) == set(samples)
+    for site, value in samples.items():
+        np.testing.assert_array_equal(post[site].values, np.asarray(value))
+    assert post["theta"].dims == ("chain", "draw", "g")
+    assert post.sizes["chain"] == 1
+    default = az.from_numpyro(nested.to_arviz_adapter())["posterior"]
+    assert default.sizes["draw"] == max(int(nested.ess), 1)
+
+
+def test_nested_log_likelihood(nested):
+    key = jax.random.key(8)
+    tree = az.from_numpyro(nested.to_arviz_adapter(key, 50), log_likelihood=True)
+    expected = log_likelihood(
+        model,
+        nested.get_samples(key, 50, group_by_chain=True),
+        Y,
+        scale=SCALE,
+        batch_ndims=2,
+    )["y"]
+    np.testing.assert_array_equal(
+        tree["log_likelihood"]["y"].values, np.asarray(expected)
+    )
+    np.testing.assert_array_equal(tree["observed_data"]["y"].values, np.asarray(Y))
+
+
+@pytest.mark.parametrize("run", [None, 1])
+def test_smc_posterior(smc, run):
+    post = az.from_numpyro(smc.to_arviz_adapter(run))["posterior"]
+    samples = smc.get_samples(run)
+    assert set(post.data_vars) == set(samples)
+    for site, value in samples.items():
+        np.testing.assert_array_equal(post[site].values, np.asarray(value))
+    assert post["theta"].dims == ("sample", "g")
+
+
+def test_smc_log_likelihood(smc):
+    tree = az.from_numpyro(smc.to_arviz_adapter(), log_likelihood=True)
+    expected = log_likelihood(model, smc.get_samples(), Y, scale=SCALE, batch_ndims=1)[
+        "y"
+    ]
+    np.testing.assert_array_equal(
+        tree["log_likelihood"]["y"].values, np.asarray(expected)
+    )
+    np.testing.assert_array_equal(tree["observed_data"]["y"].values, np.asarray(Y))
+
+
+@pytest.mark.parametrize("run", [None, 0])
+def test_smc_max_steps_raises(run):
+    with pytest.warns(UserWarning, match="max_steps"):
+        result = TemperedSMC(
+            model, num_particles=64, num_independent_runs=2, max_steps=1
+        ).run(jax.random.key(9), Y, scale=SCALE)
+    with pytest.raises(ValueError, match="max_steps"):
+        result.to_arviz_adapter(run)

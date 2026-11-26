@@ -70,6 +70,9 @@ class TemperedSMCResult:
         Per-step diagnostics: a :class:`TemperedSMCHistory` with arrays of
         shape ``(num_runs, max_steps)``, for example
         ``history.acceptance_rate``.
+    model, model_args, model_kwargs
+        The model and the arguments ``run`` passed to it, for
+        :meth:`to_arviz_adapter`.
     """
 
     particles: Any
@@ -78,6 +81,9 @@ class TemperedSMCResult:
     reached_max_steps: jax.Array
     history: TemperedSMCHistory
     _constrain: Callable = dataclasses.field(repr=False)
+    model: Callable | None = dataclasses.field(default=None, repr=False)
+    model_args: tuple = dataclasses.field(default=(), repr=False)
+    model_kwargs: dict = dataclasses.field(default_factory=dict, repr=False)
 
     @property
     def num_runs(self) -> int:
@@ -121,6 +127,22 @@ class TemperedSMCResult:
         else:
             particles = jax.tree.map(lambda x: x[run], self.particles)
         return self._constrain(particles)
+
+    def to_arviz_adapter(self, run: int | None = None):
+        """An adapter for ``arviz.from_numpyro``, with one ``sample`` dim.
+
+        The draws are those of ``get_samples(run)``: all runs pooled, or run
+        ``run``. Use it as ``arviz.from_numpyro(result.to_arviz_adapter(), ...)``.
+
+        Raises
+        ------
+        ValueError
+            If a selected run reached ``max_steps``, so its particles are not
+            posterior draws.
+        """
+        from numpyro_blackjax._arviz import TemperedSMCResultAdapter
+
+        return TemperedSMCResultAdapter(self, run)
 
 
 @dataclasses.dataclass(frozen=True)

@@ -201,8 +201,8 @@ Every prior must be proper. On the two-mode benchmarks the log Z scatter between
 
 ## ArviZ
 
-`ChEES` and `AdjustedMCLMC` results convert to an ArviZ `DataTree` through
-`arviz.from_numpyro`, with every keyword it takes:
+Every result converts to an ArviZ `DataTree` through `arviz.from_numpyro`, with every
+keyword it takes:
 
 ```python
 import arviz as az
@@ -214,8 +214,14 @@ tree = az.from_numpyro(result.to_arviz_adapter(), log_likelihood=True)
 The `sample_stats` group holds `acceptance_rate`, `diverging` and `n_steps`. As in
 NumPyro, other per-draw stats are recorded only on request. `extra_fields=("lp",)` adds
 `lp`, the log posterior density up to a constant in unconstrained space, including the
-log-Jacobian of the constraining transforms. SMC and nested sampling results do not
-convert yet.
+log-Jacobian of the constraining transforms.
+
+`TemperedSMCResult.to_arviz_adapter(run=None)` gives the pooled particles, or one run's,
+on a single `sample` dim. It raises `ValueError` if a selected run stopped at
+`max_steps`. `NestedSamplingResult.to_arviz_adapter(rng_key, num_samples)` resamples the
+points by weight once and gives them as one chain, as NumPyro's jaxns sampler does with
+`get_samples(..., group_by_chain=True)`. Repeated points are exact copies, so ArviZ's
+effective sample size overstates the information in them.
 
 ## Examples and benchmarks
 

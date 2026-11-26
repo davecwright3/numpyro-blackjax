@@ -50,6 +50,9 @@ class NestedSamplingResult:
     reached_max_steps
         True if the run stopped at ``max_steps`` before the termination
         criterion.
+    model, model_args, model_kwargs
+        The model and the arguments ``run`` passed to it, for
+        :meth:`to_arviz_adapter`.
     """
 
     positions: Any
@@ -64,6 +67,9 @@ class NestedSamplingResult:
     num_likelihood_evaluations: int
     reached_max_steps: bool
     _constrain: Callable = dataclasses.field(repr=False)
+    model: Callable | None = dataclasses.field(default=None, repr=False)
+    model_args: tuple = dataclasses.field(default=(), repr=False)
+    model_kwargs: dict = dataclasses.field(default_factory=dict, repr=False)
 
     @property
     def num_points(self) -> int:
@@ -93,16 +99,37 @@ class NestedSamplingResult:
         return jax.tree.map(lambda x: x[idx], self.positions)
 
     def get_samples(
-        self, rng_key: jax.Array | None = None, num_samples: int | None = None
+        self,
+        rng_key: jax.Array | None = None,
+        num_samples: int | None = None,
+        *,
+        group_by_chain: bool = False,
     ) -> dict[str, jax.Array]:
         """Equally weighted posterior samples in constrained space.
 
         The points are resampled with replacement by weight, so repeated draws
         are exact copies. The default number of draws is the effective sample
         size. Use :meth:`get_weighted_samples` for estimators that accept
-        weights.
+        weights. ``group_by_chain=True`` adds a leading chain axis of length 1,
+        as NumPyro's jaxns ``NestedSampler.get_samples`` does.
         """
-        return self._constrain(self.resampled_positions(num_samples, rng_key))
+        samples = self._constrain(self.resampled_positions(num_samples, rng_key))
+        if group_by_chain:
+            samples = jax.tree.map(lambda x: x[None], samples)
+        return samples
+
+    def to_arviz_adapter(
+        self, rng_key: jax.Array | None = None, num_samples: int | None = None
+    ):
+        """An adapter for ``arviz.from_numpyro``, with one chain.
+
+        The draws are ``get_samples(rng_key, num_samples, group_by_chain=True)``,
+        resampled once when the adapter is built. Use it as
+        ``arviz.from_numpyro(result.to_arviz_adapter(), ...)``.
+        """
+        from numpyro_blackjax._arviz import NestedSamplingResultAdapter
+
+        return NestedSamplingResultAdapter(self, rng_key, num_samples)
 
     def print_summary(self) -> None:
         """Print the evidence, the run's size and weighted posterior moments."""
@@ -289,4 +316,7 @@ class NestedSampling:
             num_likelihood_evaluations=num_evaluations,
             reached_max_steps=reached_max_steps,
             _constrain=compiled.constrain,
+            model=self.model,
+            model_args=model_args,
+            model_kwargs=model_kwargs,
         )
