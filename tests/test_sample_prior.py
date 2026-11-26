@@ -53,7 +53,8 @@ def test_likelihood_is_not_evaluated_and_memory_is_bounded(monkeypatch):
     assert large - small < 64 * chunk * 64, (small, large)
     positions = compiled.sample_prior(jax.random.key(1), 64 * chunk)
     assert positions["a"].shape == positions["s"].shape == (64 * chunk,)
-    assert jnp.all(jnp.isfinite(positions["a"])) and jnp.all(jnp.isfinite(positions["s"]))
+    assert jnp.all(jnp.isfinite(positions["a"]))
+    assert jnp.all(jnp.isfinite(positions["s"]))
 
 
 def test_prior_moments_across_chunks(monkeypatch):
@@ -133,7 +134,11 @@ def test_eager_call_does_not_vmap_the_likelihood():
     # intermediate: about 0.8-3 GB of extra peak RSS. The fix needs ~tens of MB.
     env = dict(os.environ, JAX_PLATFORMS="cpu")
     out = subprocess.run(
-        [sys.executable, "-c", _RSS_SCRIPT], env=env, capture_output=True, text=True, check=True
+        [sys.executable, "-c", _RSS_SCRIPT],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     extra_mb = float(out.stdout.strip().splitlines()[-1])
     assert extra_mb < 300, extra_mb

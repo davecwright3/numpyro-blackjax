@@ -63,8 +63,7 @@ smc.log_Z_mean, smc.log_Z_std         # log evidence over the independent runs
 ```
 
 SMC tempers the likelihood. The model's latent `sample` sites are the prior, and observed
-sites and `numpyro.factor` sites are the likelihood. Put every prior in a `sample` site,
-or declare prior factors with `compile_model`.
+sites and `numpyro.factor` sites are the likelihood. Put every prior in a `sample` site.
 
 `progress_bar=True` shows tqdm bars on `ChEES` and `TemperedSMC` without changing the
 draws.
@@ -194,7 +193,6 @@ Every prior must be proper. On the two-mode benchmarks the log Z scatter between
 - `examples/pta/` has continuous-wave searches in pulsar-timing data with Discovery,
   which drove much of the development.
 - `benchmarks/` has the benchmark scripts, and `benchmarks/results/` their output.
-- `docs/dev/` has the development plan and notes.
 
 ## License
 

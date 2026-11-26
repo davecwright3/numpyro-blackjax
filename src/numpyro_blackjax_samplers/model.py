@@ -249,7 +249,9 @@ def compile_model(
     # vmap over every draw needs (draws x data) memory (61 GB for 4M draws of
     # a 2000-row logistic regression). lax.map bounds it by the chunk size.
     constrain_chunked = jax.jit(
-        lambda positions: jax.lax.map(constrain_one, positions, batch_size=CONSTRAIN_BATCH_SIZE)
+        lambda positions: jax.lax.map(
+            constrain_one, positions, batch_size=CONSTRAIN_BATCH_SIZE
+        )
     )
 
     def constrain(positions: Position) -> dict[str, jax.Array]:
@@ -336,7 +338,9 @@ def compile_path(
         )
     key = jax.random.key(1) if rng_key is None else rng_key
     points = jax.tree.map(
-        lambda x: x + jax.random.normal(key, (num_checks,) + jnp.shape(x), jnp.result_type(x)),
+        lambda x: (
+            x + jax.random.normal(key, (num_checks,) + jnp.shape(x), jnp.result_type(x))
+        ),
         target.prototype,
     )
     a, b = target.constrain(points), ref.constrain(points)

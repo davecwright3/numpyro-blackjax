@@ -256,9 +256,7 @@ class ChEES:
         Warns with a ``UserWarning`` about outlier chains, as described under
         ``outlier_threshold``.
         """
-        compiled, logdensity_fn = compile_for_mcmc(
-            self.model, model_args, model_kwargs
-        )
+        compiled, logdensity_fn = compile_for_mcmc(self.model, model_args, model_kwargs)
         init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
         positions = starting_positions(
             compiled,

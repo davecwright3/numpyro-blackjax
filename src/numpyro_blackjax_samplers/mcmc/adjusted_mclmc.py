@@ -311,9 +311,7 @@ class AdjustedMCLMC:
         ``inverse_mass_matrix``. Its ``warmup_acceptance_rate`` is NaN during
         the trajectory-length pilot.
         """
-        compiled, logdensity_fn = compile_for_mcmc(
-            self.model, model_args, model_kwargs
-        )
+        compiled, logdensity_fn = compile_for_mcmc(self.model, model_args, model_kwargs)
         init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
         positions = starting_positions(
             compiled,

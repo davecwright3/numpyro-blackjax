@@ -19,4 +19,4 @@ Discovery is imported from a checkout, not installed:
 DISCOVERY_PATH=../discovery/src pixi run -e examples python examples/pta/cw_discovery.py --pulsars 3 --inject -13.5
 ```
 
-Status and open problems are in `docs/dev/plan.md` (Phase 6).
+The search is paused. Recovery of an injected signal is not yet demonstrated.

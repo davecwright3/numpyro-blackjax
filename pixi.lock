@@ -2211,6 +2211,8 @@ packages:
   - numpyro>=0.22.0
   - blackjax @ git+https://github.com/blackjax-devs/blackjax@58dcc8bc7b5db39b26de5c19ff564d7c498087ca
   - arviz>=1.3
+  - optax>=0.2
+  - tqdm>=4
   - pytest>=8 ; extra == 'test'
   - scipy ; extra == 'test'
   requires_python: '>=3.13'
