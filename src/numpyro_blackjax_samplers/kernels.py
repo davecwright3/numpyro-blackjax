@@ -21,6 +21,7 @@ from jax.scipy.special import logsumexp
 from numpyro_blackjax_samplers.geometry import (
     all_finite,
     bind_metric_estimator,
+    ravel_particles,
     resolve_metric_estimator,
 )
 from numpyro_blackjax_samplers.gmm import fit_gmm, gmm_logpdf, gmm_sample, scale_gmm
@@ -79,10 +80,6 @@ def map_particles(fn: Callable, batch_size: int) -> Callable:
     if batch_size > 0:
         return lambda *args: jax.lax.map(lambda a: fn(*a), args, batch_size=batch_size)
     return jax.vmap(fn)
-
-
-def _ravel_particles(tree) -> jax.Array:
-    return jax.vmap(lambda x: ravel_pytree(x)[0])(tree)
 
 
 class IndependenceProposal(NamedTuple):
@@ -300,7 +297,7 @@ def hmc_mutation(
             estimator, jax.tree.map(lambda x: x[0], states.position)
         )
         estimate = bound(
-            _ravel_particles(states.position), _ravel_particles(states.logdensity_grad)
+            ravel_particles(states.position), ravel_particles(states.logdensity_grad)
         )
         if previous is None:
             return estimate
@@ -335,7 +332,7 @@ def hmc_mutation(
 
     def fit_proposal(rng_key, positions):
         assert global_move is not None
-        x = _ravel_particles(selected(positions))
+        x = ravel_particles(selected(positions))
         gmm = fit_gmm(
             rng_key,
             x,
@@ -408,7 +405,7 @@ def hmc_mutation(
 
     def init(particles, logdensity_fn, batch_size: int = 0) -> HMCParams:
         states = init_states(particles, logdensity_fn, batch_size)
-        flat = _ravel_particles(particles)
+        flat = ravel_particles(particles)
         dim = flat.shape[1]
         step_size = dim**-0.25 if initial_step_size is None else initial_step_size
         return HMCParams(

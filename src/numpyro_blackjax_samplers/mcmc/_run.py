@@ -10,6 +10,7 @@ import jax.numpy as jnp
 from jax.flatten_util import ravel_pytree
 
 from numpyro_blackjax_samplers._init import initial_particles
+from numpyro_blackjax_samplers.geometry import ravel_particles
 from numpyro_blackjax_samplers.model import CompiledModel, compile_model
 
 
@@ -51,7 +52,7 @@ def flatten_if_needed(
     if not force and all(jnp.ndim(x) <= 1 for x in jax.tree.leaves(compiled.prototype)):
         return logdensity_fn, positions, lambda draws: draws
     _, unravel = ravel_pytree(compiled.prototype)
-    flat = jax.vmap(lambda p: ravel_pytree(p)[0])(positions)
+    flat = ravel_particles(positions)
 
     def flat_logdensity(x):
         return logdensity_fn(unravel(x))
@@ -162,7 +163,7 @@ def pathfinder_positions(
     start_key, path_key, draw_key = jax.random.split(rng_key, 3)
     starts = starting_positions(compiled, "uniform", start_key, num_paths)
     _, unravel = ravel_pytree(compiled.prototype)
-    flat_starts = jax.vmap(lambda p: ravel_pytree(p)[0])(starts)
+    flat_starts = ravel_particles(starts)
 
     def flat_logdensity(x):
         return logdensity_fn(unravel(x))

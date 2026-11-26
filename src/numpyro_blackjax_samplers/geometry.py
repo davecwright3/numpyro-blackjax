@@ -20,6 +20,7 @@ from blackjax.adaptation.metric_estimators import (
     fisher_score_low_rank,
 )
 from blackjax.mcmc.metrics import LowRankInverseMassMatrix
+from jax.flatten_util import ravel_pytree
 
 __all__ = [
     "METRIC_ESTIMATORS",
@@ -36,6 +37,24 @@ __all__ = [
 MetricEstimator = Callable[[jax.Array, jax.Array], object]
 
 _TINY = 1e-300
+
+
+def site_slices(position: dict) -> dict[str, slice]:
+    """Where each site of one position sits in ``ravel_pytree(position)``.
+
+    Dict pytrees ravel in sorted-key order.
+    """
+    slices, offset = {}, 0
+    for name in sorted(position):
+        size = int(np.prod(jnp.shape(position[name]), dtype=int))
+        slices[name] = slice(offset, offset + size)
+        offset += size
+    return slices
+
+
+def ravel_particles(particles) -> jax.Array:
+    """Flatten positions with leaves ``(n, ...)`` to an ``(n, dim)`` array."""
+    return jax.vmap(lambda x: ravel_pytree(x)[0])(particles)
 
 
 def variance_diag(positions: jax.Array, grads: jax.Array) -> jax.Array:
@@ -116,13 +135,15 @@ class BlockMetric:
         missing = set(self.sites) - set(position)
         if missing:
             raise ValueError(f"block metric: unknown sites {sorted(missing)}")
-        index, offset = [], 0
-        for name in sorted(position):  # dict pytrees ravel in sorted-key order
-            size = int(np.prod(jnp.shape(position[name]), dtype=int))
-            if name in self.sites:
-                index.extend(range(offset, offset + size))
-            offset += size
-        index = np.asarray(index, dtype=int)
+        index = np.asarray(
+            [
+                i
+                for name, s in site_slices(position).items()
+                if name in self.sites
+                for i in range(s.start, s.stop)
+            ],
+            dtype=int,
+        )
 
         def estimator(
             positions: jax.Array, grads: jax.Array

@@ -25,6 +25,7 @@ from numpyro.infer.util import (
 )
 
 from numpyro_blackjax_samplers._compat import jacobian_site_name, unconstrain_reparam
+from numpyro_blackjax_samplers.geometry import site_slices as ravel_layout
 
 __all__ = ["CompiledModel", "compile_model", "compile_path"]
 
@@ -257,13 +258,7 @@ def compile_model(
     def constrain(positions: Position) -> dict[str, jax.Array]:
         return constrain_chunked(positions)
 
-    # ---- layout in ravel order (dict pytrees flatten in sorted-key order) -
-
-    site_slices, offset = {}, 0
-    for name in sorted(prototype):
-        size = int(np.prod(jnp.shape(prototype[name]), dtype=int))
-        site_slices[name] = slice(offset, offset + size)
-        offset += size
+    site_slices = ravel_layout(prototype)
 
     return CompiledModel(
         logprior_fn=logprior_fn,
@@ -273,7 +268,7 @@ def compile_model(
         constrain=constrain,
         prototype=prototype,
         site_slices=site_slices,
-        dim=offset,
+        dim=sum(s.stop - s.start for s in site_slices.values()),
         prior_sites=tuple(prior_sites),
         likelihood_sites=tuple(likelihood_sites),
         logjoint_fn=logjoint_fn,
