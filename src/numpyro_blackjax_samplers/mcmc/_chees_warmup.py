@@ -32,6 +32,15 @@ from blackjax.adaptation.metric_buffers import MomentBlock
 from blackjax.mcmc import dynamic_hmc, hmc
 from blackjax.optimizers.dual_averaging import dual_averaging
 
+from numpyro_blackjax_samplers._compat import (
+    LENGTH_FLOOR_FINAL_POWER_ITERATIONS,
+    LENGTH_FLOOR_RECOMPUTE_INTERVAL,
+    apply_length_floor,
+    eig_state_init,
+    mass_matrix_engagement_threshold,
+    recompute_eig_state,
+)
+
 __all__ = ["independent_warmup", "settle_chains", "within_chain_chees_warmup"]
 
 # Smallest number of draws per chain before a chain's variance is used.
@@ -418,11 +427,10 @@ def within_chain_chees_warmup(
         # MIN_DRAWS_PER_CHAIN draws per chain.
         threshold = max(
             MIN_DRAWS_PER_CHAIN,
-            int(np.ceil(bj._mass_matrix_engagement_threshold(num_dim) / num_chains))
-            + 1,
+            int(np.ceil(mass_matrix_engagement_threshold(num_dim) / num_chains)) + 1,
         )
         in_window = jnp.arange(num_steps) >= window_start
-        recompute = (jnp.arange(num_steps) % bj._LENGTH_FLOOR_RECOMPUTE_INTERVAL) == 0
+        recompute = (jnp.arange(num_steps) % LENGTH_FLOOR_RECOMPUTE_INTERVAL) == 0
 
         def accumulate(moments, x):
             n = moments.count + 1.0
@@ -440,7 +448,7 @@ def within_chain_chees_warmup(
             imm, engaged = _inverse_mass_matrix(moments, threshold, fallback)
             length = adaptation_state.trajectory_length
             if length_floor:
-                length, _ = bj._apply_length_floor(
+                length, _ = apply_length_floor(
                     length,
                     eig_state.lambda_max,
                     engaged,
@@ -474,7 +482,7 @@ def within_chain_chees_warmup(
             if length_floor:
                 eig_state = jax.lax.cond(
                     window & do_recompute & (new_moments.count >= threshold),
-                    lambda es: bj._recompute_eig_state(
+                    lambda es: recompute_eig_state(
                         _covariance_block(new_moments, num_chains), imm, es
                     ),
                     lambda es: es,
@@ -511,7 +519,7 @@ def within_chain_chees_warmup(
             jnp.zeros((num_chains, num_dim)),
             jnp.zeros((num_dim, num_dim)) if length_floor else None,
         )
-        eig_state = bj._eig_state_init(num_dim) if length_floor else None
+        eig_state = eig_state_init(num_dim) if length_floor else None
         (states, adaptation_state, moments, eig_state), trace = jax.lax.scan(
             one_step,
             (states, init(0, step_size), moments, eig_state),
@@ -527,13 +535,13 @@ def within_chain_chees_warmup(
         step_size_ma = jnp.exp(adaptation_state.log_step_size_moving_average)
         length_ma = jnp.exp(adaptation_state.log_trajectory_length_moving_average)
         if length_floor:
-            final_eig = bj._recompute_eig_state(
+            final_eig = recompute_eig_state(
                 _covariance_block(moments, num_chains),
                 imm,
                 eig_state,
-                num_iterations=bj._LENGTH_FLOOR_FINAL_POWER_ITERATIONS,
+                num_iterations=LENGTH_FLOOR_FINAL_POWER_ITERATIONS,
             )
-            length_ma, _ = bj._apply_length_floor(
+            length_ma, _ = apply_length_floor(
                 length_ma,
                 final_eig.lambda_max,
                 engaged,
