@@ -220,6 +220,45 @@ def resolve_global_move(global_move, dim: int) -> GlobalMove | None:
     return global_move
 
 
+def _halves(tree):
+    half = jax.tree.leaves(tree)[0].shape[0] // 2
+    return (
+        jax.tree.map(lambda x: x[:half], tree),
+        jax.tree.map(lambda x: x[half:], tree),
+    )
+
+
+# Cross-fitting: an estimate fitted on half k of the particles moves the other
+# half. _per_half fits; _cross_apply moves.
+
+
+def _per_half(fit, data, extra, cross_fit: bool):
+    """``fit(data, extra)``, or with ``cross_fit`` the pair of fits to the halves.
+
+    With ``cross_fit``, ``extra`` is a pair: entry k goes with half k.
+    """
+    if not cross_fit:
+        return fit(data, extra)
+    first, second = _halves(data)
+    return fit(first, extra[0]), fit(second, extra[1])
+
+
+def _cross_apply(move, estimate, args, batch_size: int, cross_fit: bool):
+    """Map ``move(estimate, *one particle's args)`` over the particles.
+
+    With ``cross_fit``, ``estimate`` is a pair from :func:`_per_half`, and each
+    half moves with the estimate fitted on the other half.
+    """
+    if not cross_fit:
+        return map_particles(partial(move, estimate), batch_size)(*args)
+    first, second = _halves(args)
+    moved = [
+        map_particles(partial(move, e), batch_size)(*group)
+        for group, e in ((first, estimate[1]), (second, estimate[0]))
+    ]
+    return jax.tree.map(lambda a, b: jnp.concatenate([a, b]), *moved)
+
+
 def hmc_mutation(
     metric: str | Callable = "fisher_diag",
     *,
@@ -306,24 +345,11 @@ def hmc_mutation(
             lambda new, old: jnp.where(ok, new, old), estimate, previous
         )
 
-    def halves(tree):
-        half = jax.tree.leaves(tree)[0].shape[0] // 2
-        return (
-            jax.tree.map(lambda x: x[:half], tree),
-            jax.tree.map(lambda x: x[half:], tree),
-        )
-
     def estimate_metric(states, previous):
-        """Return one metric, or a pair with ``cross_fit``.
-
-        Entry ``k`` of the pair is estimated from half ``k`` of the particles
-        and moves the *other* half.
-        """
-        if not cross_fit:
-            return estimate_one(states, previous)
-        first, second = halves(states)
-        previous = (None, None) if previous is None else previous
-        return estimate_one(first, previous[0]), estimate_one(second, previous[1])
+        """Return one metric, or a pair with ``cross_fit``."""
+        if previous is None and cross_fit:
+            previous = (None, None)
+        return _per_half(estimate_one, states, previous, cross_fit)
 
     def selected(position):
         if global_move is None or global_move.sites is None:
@@ -352,11 +378,10 @@ def hmc_mutation(
     def fit_proposals(rng_key, positions):
         if global_move.proposal_weight == 1.0:  # the user proposal alone
             return (None, None) if cross_fit else None
-        if not cross_fit:
-            return fit_proposal(rng_key, positions)
-        first, second = halves(positions)
-        k1, k2 = jax.random.split(rng_key)
-        return fit_proposal(k1, first), fit_proposal(k2, second)
+        keys = jax.random.split(rng_key) if cross_fit else rng_key
+        return _per_half(
+            lambda x, key: fit_proposal(key, x), positions, keys, cross_fit
+        )
 
     def global_step(logdensity_fn, gmm, key, state):
         sample_key, user_key, choice_key, accept_key = jax.random.split(key, 4)
@@ -425,18 +450,13 @@ def hmc_mutation(
 
         def global_sweep(key, states):
             keys = jax.random.split(key, num_particles)
-            if cross_fit:
-                first, second = halves((keys, states))
-                moved = [
-                    map_particles(partial(global_step, logdensity_fn, gmm), batch_size)(
-                        *group
-                    )
-                    for group, gmm in ((first, proposals[1]), (second, proposals[0]))
-                ]
-                return jax.tree.map(lambda a, b: jnp.concatenate([a, b]), *moved)
-            return map_particles(
-                partial(global_step, logdensity_fn, proposals), batch_size
-            )(keys, states)
+            return _cross_apply(
+                lambda gmm, *a: global_step(logdensity_fn, gmm, *a),
+                proposals,
+                (keys, states),
+                batch_size,
+                cross_fit,
+            )
 
         def sweep(carry, key):
             states, log_step_size = carry
@@ -471,22 +491,9 @@ def hmc_mutation(
                 return state, info.acceptance_rate, info.is_divergent
 
             keys = jax.random.split(kernel_key, num_particles)
-            if cross_fit:
-                first, second = halves((keys, states, jitter))
-                moved = [
-                    map_particles(partial(one, metric), batch_size)(*group)
-                    for group, metric in (
-                        (first, inverse_mass_matrix[1]),
-                        (second, inverse_mass_matrix[0]),
-                    )
-                ]
-                states, acceptance, divergent = jax.tree.map(
-                    lambda a, b: jnp.concatenate([a, b]), *moved
-                )
-            else:
-                states, acceptance, divergent = map_particles(
-                    partial(one, inverse_mass_matrix), batch_size
-                )(keys, states, jitter)
+            states, acceptance, divergent = _cross_apply(
+                one, inverse_mass_matrix, (keys, states, jitter), batch_size, cross_fit
+            )
             acceptance = jnp.where(jnp.isfinite(acceptance), acceptance, 0.0)
             mean_acceptance = jnp.mean(acceptance)
             log_step_size = log_step_size + adaptation_rate * (
