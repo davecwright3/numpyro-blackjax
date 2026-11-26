@@ -1,0 +1,6 @@
+An NVIDIA GPU may be present on this machine, but a CUDA-enabled jaxlib is not installed. Falling back to cpu.
+device cpu
+target                 sampler               min ESS  grads/ESS  total/ESS  seconds    ESS/s  max|dmean|/sd  notes
+gaussian-5d-corr       NUTS x4                  2284       21.8       91.5      7.1      321              -
+gaussian-5d-corr       ChEES x64 per_chain     30260        8.5       47.1      4.5     6785          0.025  acc 0.85, div 0, L 7.0
+gaussian-5d-corr       ChEES x64 blackjax      19491       11.1       27.7      2.3     8604          0.025  acc 0.85, div 0, L 5.8

@@ -13,7 +13,7 @@ import numpy as np
 from blackjax_baseline import run_blackjax
 from common import TARGETS, fmt, summarise, target
 
-from numpyro_blackjax_samplers import TemperedSMC
+from numpyro_blackjax_samplers import TemperedSMC, hmc_mutation
 
 p = argparse.ArgumentParser()
 p.add_argument("--targets", nargs="*", default=list(TARGETS))
@@ -47,7 +47,10 @@ for name in a.targets:
         else:
             gm = "auto" if s.endswith("+gmm") else None
             r = TemperedSMC(
-                mix.model, num_particles=N, num_independent_runs=R, global_move=gm
+                mix.model,
+                num_particles=N,
+                num_independent_runs=R,
+                mutation=hmc_mutation(global_move=gm),
             ).run(jax.random.key(0))
             x = r.particles["x"]
             row = summarise(mix, x, r.log_Z, grads_of(r, 1 if gm else 0))

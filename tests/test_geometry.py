@@ -95,9 +95,9 @@ def test_dense_metric_helps_on_correlated_target():
     precision = jnp.linalg.inv(cov)
 
     def final_step_size(metric):
-        result = TemperedSMC(correlated_model, num_particles=1000, metric=metric).run(
-            jax.random.key(6), precision
-        )
+        result = TemperedSMC(
+            correlated_model, num_particles=1000, mutation=hmc_mutation(metric)
+        ).run(jax.random.key(6), precision)
         x = result.get_samples()["x"]
         np.testing.assert_allclose(jnp.cov(x, rowvar=False), cov, atol=0.15)
         return float(result.step_size[0, int(result.num_steps[0]) - 1])
@@ -112,7 +112,7 @@ def test_low_rank_metric_runs():
     result = TemperedSMC(
         correlated_model,
         num_particles=1000,
-        mutation=hmc_mutation(geometry.fisher_low_rank(max_rank=1)),
+        mutation=hmc_mutation(geometry.fisher_low_rank(max_rank=1), global_move=None),
     ).run(jax.random.key(7), precision)
     x = result.get_samples()["x"]
     assert not bool(result.reached_max_steps[0])
@@ -162,7 +162,7 @@ def test_block_metric_runs_in_smc():
     result = TemperedSMC(
         model,
         num_particles=500,
-        mutation=hmc_mutation(geometry.block(["a"])),
+        mutation=hmc_mutation(geometry.block(["a"]), global_move=None),
         num_independent_runs=2,
     ).run(jax.random.key(8))
     assert bool(jnp.all(jnp.isfinite(result.log_Z)))

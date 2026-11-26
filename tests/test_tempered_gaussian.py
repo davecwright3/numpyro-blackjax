@@ -70,7 +70,7 @@ def test_moments_and_evidence(dim, metric):
     smc = TemperedSMC(
         gaussian_model,
         num_particles=NUM_PARTICLES,
-        metric=metric,
+        mutation=hmc_mutation(metric),
         num_independent_runs=NUM_RUNS,
     )
     check(smc.run(jax.random.key(1), y), y)
@@ -86,7 +86,7 @@ def test_dense_metric_evidence_needs_cross_fitting():
         result = TemperedSMC(
             gaussian_model,
             num_particles=1000,
-            mutation=hmc_mutation("dense", cross_fit=cross_fit),
+            mutation=hmc_mutation("dense", cross_fit=cross_fit, global_move=None),
             num_independent_runs=num_runs,
         ).run(jax.random.key(2), y)
         errors = result.log_Z - log_Z

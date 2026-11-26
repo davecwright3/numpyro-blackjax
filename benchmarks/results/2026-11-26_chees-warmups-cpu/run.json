@@ -1,0 +1,37 @@
+{
+  "code": {
+    "commit": "e72a9842c35bf1ef6076a3f04259b81b17b75b63",
+    "dirty": false
+  },
+  "command": [
+    "pixi",
+    "run",
+    "python",
+    "benchmarks/mcmc_vs_nuts.py",
+    "--seeds",
+    "3",
+    "--chees-warmups",
+    "per_chain",
+    "blackjax"
+  ],
+  "environment": {
+    "lockfile": "pixi.lock",
+    "sha256": "2ef8099747e3bb3c74ee36c6c0ed7aef6be60c12a48ae4cf8abf4125240e6c9e"
+  },
+  "finished": "2026-11-26T12:22:53+00:00",
+  "hardware": "gluon, AMD Ryzen 7 5800H with Radeon Graphics, GPU NVIDIA GeForce RTX 3060 Laptop GPU",
+  "id": "2026-11-26_chees-warmups-cpu",
+  "libraries": {
+    "blackjax": "1.7.2.dev15+g58dcc8bc7",
+    "jax": "0.12.0.1",
+    "jaxlib": "0.12.0.1",
+    "numpyro": "0.22.0",
+    "optax": "0.2.8"
+  },
+  "outputs": [
+    "output.txt"
+  ],
+  "question": "devnotes/experiments/2026-11-26-chees-warmups-vs-nuts.md",
+  "started": "2026-11-26T12:10:34+00:00",
+  "status": "done"
+}

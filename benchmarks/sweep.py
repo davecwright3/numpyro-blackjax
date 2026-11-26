@@ -26,7 +26,9 @@ def one(label, num_particles=2000, target_ess=0.9, num_mcmc_steps=5):
     r = TemperedSMC(
         mix.model,
         num_particles=num_particles,
-        mutation=hmc_mutation(a.metric, num_mcmc_steps=num_mcmc_steps),
+        mutation=hmc_mutation(
+            a.metric, num_mcmc_steps=num_mcmc_steps, global_move=None
+        ),
         target_ess=target_ess,
         num_independent_runs=a.runs,
         max_steps=1000,

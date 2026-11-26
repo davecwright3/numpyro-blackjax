@@ -270,7 +270,7 @@ def hmc_mutation(
     adaptation_rate: float = 1.0,
     initial_step_size: float | None = None,
     cross_fit: bool = True,
-    global_move: GlobalMove | None = None,
+    global_move: str | GlobalMove | None = "auto",
 ) -> Mutation:
     r"""Fixed-length HMC, retuned from the particle population at every SMC step.
 
@@ -320,14 +320,27 @@ def hmc_mutation(
         metrics showed no measurable bias. The step size is still adapted from
         the whole population.
     global_move
-        A :func:`gmm_move`, or ``None``. With a global move, an independence
-        Metropolis-Hastings step with a Gaussian-mixture proposal precedes each
-        HMC sweep.
+        ``"auto"`` (default), ``None``, or a :func:`gmm_move`. With a global
+        move, an independence Metropolis-Hastings step with a Gaussian-mixture
+        proposal fitted to the particles precedes each HMC sweep. It moves
+        particles between modes and so corrects mode weights, which HMC and
+        resampling cannot do. ``"auto"`` uses ``gmm_move()`` over all sites
+        when the particles have at most ``AUTO_GLOBAL_MOVE_MAX_DIM`` (32)
+        dimensions, and no global move above that. The threshold was not
+        measured: the move was benchmarked on 2-D and 10-D targets only. For a
+        larger model, pass ``gmm_move(sites=[...])`` with the few multimodal
+        sites.
+
+    Raises
+    ------
+    ValueError
+        If ``global_move`` is a string other than ``"auto"``.
 
     Returns
     -------
     Mutation
     """
+    resolve_global_move(global_move, 0)  # validate early
     estimator = resolve_metric_estimator(metric)
     kernel = blackjax.hmc.build_kernel()
 
@@ -351,43 +364,39 @@ def hmc_mutation(
             previous = (None, None)
         return _per_half(estimate_one, states, previous, cross_fit)
 
-    def selected(position):
-        if global_move is None or global_move.sites is None:
+    def selected(move, position):
+        if move is None or move.sites is None:
             return position
-        return {k: position[k] for k in global_move.sites}
+        return {k: position[k] for k in move.sites}
 
-    def fit_proposal(rng_key, positions):
-        assert global_move is not None
-        x = ravel_particles(selected(positions))
+    def fit_proposal(move: GlobalMove, rng_key, positions):
+        x = ravel_particles(selected(move, positions))
         gmm = fit_gmm(
             rng_key,
             x,
-            global_move.num_components,
-            num_iterations=global_move.num_em_iterations,
-            covariance=global_move.covariance,
+            move.num_components,
+            num_iterations=move.num_em_iterations,
+            covariance=move.covariance,
         )
-        floor = global_move.weight_floor
+        floor = move.weight_floor
         log_weights = jnp.log(
-            (1.0 - floor) * jnp.exp(gmm.log_weights)
-            + floor / global_move.num_components
+            (1.0 - floor) * jnp.exp(gmm.log_weights) + floor / move.num_components
         )
-        return scale_gmm(
-            gmm._replace(log_weights=log_weights), global_move.covariance_scale
-        )
+        return scale_gmm(gmm._replace(log_weights=log_weights), move.covariance_scale)
 
-    def fit_proposals(rng_key, positions):
-        if global_move.proposal_weight == 1.0:  # the user proposal alone
+    def fit_proposals(move: GlobalMove, rng_key, positions):
+        if move.proposal_weight == 1.0:  # the user proposal alone
             return (None, None) if cross_fit else None
         keys = jax.random.split(rng_key) if cross_fit else rng_key
         return _per_half(
-            lambda x, key: fit_proposal(key, x), positions, keys, cross_fit
+            lambda x, key: fit_proposal(move, key, x), positions, keys, cross_fit
         )
 
-    def global_step(logdensity_fn, gmm, key, state):
+    def global_step(move: GlobalMove, logdensity_fn, gmm, key, state):
         sample_key, user_key, choice_key, accept_key = jax.random.split(key, 4)
-        current, unravel = ravel_pytree(selected(state.position))
-        user = global_move.proposal
-        w = global_move.proposal_weight
+        current, unravel = ravel_pytree(selected(move, state.position))
+        user = move.proposal
+        w = move.proposal_weight
 
         def user_draw():
             draw = ravel_pytree(user.sample(user_key))[0]
@@ -446,12 +455,14 @@ def hmc_mutation(
         num_particles = states.logdensity.shape[0]
         dtype = states.logdensity.dtype
         rng_key, fit_key = jax.random.split(rng_key)
-        proposals = None if global_move is None else fit_proposals(fit_key, particles)
+        dim = sum(math.prod(x.shape[1:]) for x in jax.tree.leaves(particles))
+        move = resolve_global_move(global_move, dim)
+        proposals = None if move is None else fit_proposals(move, fit_key, particles)
 
         def global_sweep(key, states):
             keys = jax.random.split(key, num_particles)
             return _cross_apply(
-                lambda gmm, *a: global_step(logdensity_fn, gmm, *a),
+                lambda gmm, *a: global_step(move, logdensity_fn, gmm, *a),
                 proposals,
                 (keys, states),
                 batch_size,
@@ -466,7 +477,7 @@ def hmc_mutation(
             ).astype(jnp.int32)
 
             jitter_key, kernel_key, global_key = jax.random.split(key, 3)
-            if global_move is None:
+            if move is None:
                 global_acceptance = jnp.asarray(jnp.nan, dtype)
             else:
                 states, accepted = global_sweep(global_key, states)

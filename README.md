@@ -42,10 +42,12 @@ from numpyro_blackjax_samplers import ChEES, TemperedSMC
 
 jax.config.update("jax_enable_x64", True)
 
+
 def model(y):
     mu = numpyro.sample("mu", dist.Normal(0.0, 3.0))
     sigma = numpyro.sample("sigma", dist.HalfNormal(2.0))
     numpyro.sample("y", dist.Normal(mu, sigma), obs=y)
+
 
 y = jnp.array([0.3, -1.2, 2.1, 0.8, 1.5])
 
@@ -53,13 +55,13 @@ result = ChEES(model, num_chains=1024, num_warmup=500, num_samples=100).run(
     jax.random.key(0), y
 )
 result.print_summary()
-result.parameters        # tuned step size, trajectory length, warmup diagnostics
+result.parameters  # tuned step size, trajectory length, warmup diagnostics
 
 smc = TemperedSMC(model, num_particles=2048, num_independent_runs=4).run(
     jax.random.key(1), y
 )
-smc.get_samples()                     # equally weighted draws
-smc.log_Z_mean, smc.log_Z_std         # log evidence over the independent runs
+smc.get_samples()  # equally weighted draws
+smc.log_Z_mean, smc.log_Z_std  # log evidence over the independent runs
 ```
 
 SMC tempers the likelihood. The model's latent `sample` sites are the prior, and observed
@@ -138,9 +140,12 @@ was up to 7 times slower than ChEES per second on small models.
 At each temperature `TemperedSMC` reweights, resamples, tunes an HMC move on the particles
 and moves them. The final particles are equally weighted.
 
-- `metric` sets the HMC metric: `"fisher_diag"` (default), `"score_diag"`,
+The move is set by `mutation=hmc_mutation(...)`; the default is `hmc_mutation()`.
+
+- Its first argument sets the HMC metric: `"fisher_diag"` (default), `"score_diag"`,
   `"variance_diag"`, `"dense"`, `geometry.fisher_low_rank(rank)`,
   `geometry.block(sites)`, or a function `(positions, grads) -> inverse_mass_matrix`.
+- `num_mcmc_steps` sets the HMC sweeps per temperature (default 5).
 - `global_move` adds an independence Metropolis-Hastings move with a Gaussian mixture
   fitted to the particles. It moves particles between separated modes. On the mixture
   benchmarks it brought mode-weight errors down to those of i.i.d. sampling. `"auto"`
@@ -149,14 +154,16 @@ and moves them. The final particles are equally weighted.
 - `gmm_move(proposal=IndependenceProposal(sample, log_prob))` mixes your own proposal
   into the global move, for example one built from a cheap approximation of the
   likelihood.
-- `mutation=hmc_mutation(...)` gives full control of the HMC move.
+- A `kernels.Mutation(init, apply)` of your own replaces HMC altogether.
 
 To compute a Bayes factor, temper from one model to the other:
 
 ```python
 first = TemperedSMC(model_a, num_particles=2048).run(key1, data)
-path = TemperedSMC(model_b, reference=model_a, init=first, num_particles=2048).run(key2, data)
-path.log_Z   # log(Z_b / Z_a)
+path = TemperedSMC(model_b, reference=model_a, init=first, num_particles=2048).run(
+    key2, data
+)
+path.log_Z  # log(Z_b / Z_a)
 ```
 
 Both models must have the same latent sites and supports. To use a site in one model
@@ -178,7 +185,7 @@ from numpyro_blackjax_samplers import NestedSampling
 
 result = NestedSampling(model, num_live=1000).run(jax.random.key(0), y)
 result.log_Z, result.log_Z_err
-samples = result.get_samples(jax.random.key(1), 4000)    # resampled, constrained
+samples = result.get_samples(jax.random.key(1), 4000)  # resampled, constrained
 ```
 
 Every prior must be proper. On the two-mode benchmarks the log Z scatter between runs was

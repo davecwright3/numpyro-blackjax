@@ -12,10 +12,8 @@ import jax.numpy as jnp
 from numpyro_blackjax_samplers._init import initial_particles
 from numpyro_blackjax_samplers._progress import Progress
 from numpyro_blackjax_samplers.kernels import (
-    GlobalMove,
     Mutation,
     hmc_mutation,
-    resolve_global_move,
 )
 from numpyro_blackjax_samplers.model import compile_model, compile_path
 from numpyro_blackjax_samplers.results import TemperedSMCResult
@@ -70,28 +68,14 @@ class TemperedSMC:
         A NumPyro model with continuous latent sites and a proper prior.
     num_particles
         Particles per run.
-    metric
-        Name of a metric estimator (``"fisher_diag"``, ``"variance_diag"``,
-        ``"score_diag"`` or ``"dense"``), or a callable
-        ``(positions, grads) -> inverse_mass_matrix`` such as
-        :func:`~numpyro_blackjax_samplers.geometry.block`. Ignored if
-        ``mutation`` is given.
-    num_mcmc_steps
-        HMC sweeps per temperature. Ignored if ``mutation`` is given.
-    global_move
-        ``"auto"`` (default), ``None``, or a
-        :func:`~numpyro_blackjax_samplers.kernels.gmm_move`. The global move is
-        an independence Metropolis-Hastings step with a Gaussian-mixture
-        proposal fitted to the particles. It moves particles between modes and
-        so corrects mode weights, which HMC and resampling cannot do.
-        ``"auto"`` uses it over all sites when the model has at most 32
-        unconstrained dimensions, and leaves it off otherwise. For a larger
-        model, pass ``gmm_move(sites=[...])`` with the few multimodal sites.
-        Ignored if ``mutation`` is given.
     mutation
-        A :class:`~numpyro_blackjax_samplers.kernels.Mutation`, for example from
-        :func:`~numpyro_blackjax_samplers.kernels.hmc_mutation`. It replaces
-        ``metric``, ``num_mcmc_steps`` and ``global_move``.
+        The move applied to the particles at each temperature: a
+        :class:`~numpyro_blackjax_samplers.kernels.Mutation`. The default is
+        ``hmc_mutation()``: HMC with a diagonal Fisher metric, 5 sweeps, and
+        a Gaussian-mixture global move on models with at most 32 dimensions.
+        Pass ``hmc_mutation(...)`` to choose the metric (for example
+        ``hmc_mutation("dense")``), the number of sweeps or the global move;
+        see :func:`~numpyro_blackjax_samplers.kernels.hmc_mutation`.
     target_ess
         Target effective sample size of each reweighting, as a fraction of the
         particles with nonzero likelihood. Must be strictly between 0 and 1.
@@ -140,9 +124,6 @@ class TemperedSMC:
         model: Callable,
         *,
         num_particles: int = 4096,
-        metric: str | Callable = "fisher_diag",
-        num_mcmc_steps: int = 5,
-        global_move: str | GlobalMove | None = "auto",
         mutation: Mutation | None = None,
         target_ess: float = 0.9,
         max_steps: int = 500,
@@ -160,11 +141,7 @@ class TemperedSMC:
             raise ValueError("target_ess must be strictly between 0 and 1.")
         self.model = model
         self.num_particles = num_particles
-        self.metric = metric
-        self.num_mcmc_steps = num_mcmc_steps
-        self.global_move = global_move
-        self.mutation = mutation
-        resolve_global_move(global_move, 0)  # validate early
+        self.mutation = hmc_mutation() if mutation is None else mutation
         self.target_ess = target_ess
         self.max_steps = max_steps
         self.num_independent_runs = num_independent_runs
@@ -185,12 +162,6 @@ class TemperedSMC:
         num_runs, num_particles = self.num_independent_runs, self.num_particles
         max_steps, batch_size = self.max_steps, self.batch_size
         mutation = self.mutation
-        if mutation is None:
-            mutation = hmc_mutation(
-                self.metric,
-                num_mcmc_steps=self.num_mcmc_steps,
-                global_move=resolve_global_move(self.global_move, compiled.dim),
-            )
 
         prior_key, run_key = jax.random.split(rng_key)
         if self.init is None:

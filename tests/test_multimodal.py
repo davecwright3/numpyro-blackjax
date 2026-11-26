@@ -66,7 +66,7 @@ def test_without_global_move_mode_weights_scatter_more():
             mixture.model,
             num_particles=NUM_PARTICLES,
             num_independent_runs=NUM_RUNS,
-            global_move=None,
+            mutation=hmc_mutation(global_move=None),
         ).run(jax.random.key(0)),
     )
     iid = np.sqrt(0.25 / NUM_PARTICLES)
@@ -162,4 +162,12 @@ def test_auto_global_move_off_in_high_dimension():
     assert resolve_global_move("auto", AUTO_GLOBAL_MOVE_MAX_DIM) is not None
     assert resolve_global_move("auto", AUTO_GLOBAL_MOVE_MAX_DIM + 1) is None
     with pytest.raises(ValueError, match="global_move"):
-        TemperedSMC(lambda: None, global_move="always")
+        hmc_mutation(global_move="always")
+
+
+@pytest.mark.parametrize(
+    "shortcut", [{"metric": "dense"}, {"num_mcmc_steps": 3}, {"global_move": None}]
+)
+def test_move_is_configured_only_through_mutation(shortcut):
+    with pytest.raises(TypeError):
+        TemperedSMC(lambda: None, **shortcut)

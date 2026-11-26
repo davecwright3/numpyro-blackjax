@@ -34,7 +34,9 @@ for name in a.targets:
         r = TemperedSMC(
             mix.model,
             num_particles=a.particles,
-            mutation=hmc_mutation(metric, num_mcmc_steps=a.mcmc_steps),
+            mutation=hmc_mutation(
+                metric, num_mcmc_steps=a.mcmc_steps, global_move=None
+            ),
             target_ess=a.target_ess,
             num_independent_runs=a.runs,
         ).run(jax.random.key(a.seed))
