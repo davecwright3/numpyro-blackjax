@@ -240,6 +240,38 @@ arrays that can be pickled. For a Bayes factor, pass `reference=` and `init=` dr
 the reference posterior, as for `TemperedSMC`. `run` raises `ValueError` if the
 integrand is not finite at a rung.
 
+To place rungs where they help, refine the ladder over rounds (Malnati et al. Sec. 3.4):
+
+```python
+from numpyro_blackjax import neyman_ladder, run_rounds
+
+results = run_rounds(ti, jax.random.key(0), y, rounds=(10000, 100000))
+results[-1].log_Z  # the last round is the answer
+ladder = neyman_ladder(results[0], 10000)  # the same step, for your own loop
+```
+
+`neyman_ladder` makes the rung density proportional to the standard deviation of the
+integrand, estimated in 10 groups of rungs as in the paper (`method="groups"`). A floor
+keeps every region at least 0.1 of the mean density. `method="smoothed"` estimates the
+spread at each rung across chains instead; it is experimental and needs 4 chains or more.
+Round 1 runs on the sampler's own ladder, and `rounds` gives the sizes of the later
+rounds. Rounds share one tuning and are not combined.
+
+A long sweep can run in chunks and resume after an interruption:
+
+```python
+from numpyro_blackjax import finish_sweep, init_sweep
+
+step = ti.sweep_fn(y)  # compiles once; holds the model arguments
+state = init_sweep(ti, key, y, tuning=tuning)
+while int(state.step) < len(ti.betas):
+    state = step(state, 10_000)  # pickle `state` between chunks
+result = finish_sweep(ti, state, y)  # equal to ti.run(key, y, tuning=tuning)
+```
+
+The state holds arrays only, including the ladder and the tuning. After a resume in a
+new process, make a new `step` with the same model arguments.
+
 ## ArviZ
 
 Every result except `TIResult`, which holds no posterior draws, converts to an ArviZ

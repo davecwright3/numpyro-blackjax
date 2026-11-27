@@ -9,15 +9,15 @@ Each step first evaluates the log density and its gradient at the chain's new
 target is linear in :math:`\beta`, the derivative in :math:`\beta` is
 :math:`\Delta` at the current position, which is the position the previous
 transition produced. So :math:`\Delta` of the draw at rung ``r`` is recorded
-at the next step, and :func:`finish_sweep` makes one more evaluation for the
+at the next step, and :func:`record_last` makes one more evaluation for the
 last draws. The whole sweep costs one gradient per step plus the leapfrog
 steps, plus one at the end.
 
-The sweep runs as :func:`init_sweep`, :func:`sweep_steps` and
-:func:`finish_sweep` on a :class:`SweepState` of plain arrays, so a later
-change can run it in chunks and pickle the state between them. Splitting the
-steps among :func:`sweep_steps` calls does not change the result: the key of
-step ``k`` is ``fold_in(key, k)``.
+The sweep runs as :func:`new_state`, :func:`advance` and :func:`record_last`
+on a :class:`SweepState` of plain arrays, which holds the ladder and tuning
+too, so it can be pickled between chunks. Splitting the steps among
+:func:`advance` calls does not change the result: the key of step ``k`` is
+``fold_in(key, k)``.
 """
 
 from __future__ import annotations
@@ -36,11 +36,11 @@ from numpyro_blackjax.ti.estimators import trapezoid_weights
 
 __all__ = [
     "SweepState",
-    "finish_sweep",
-    "init_sweep",
+    "advance",
     "interpolate_settings",
+    "new_state",
+    "record_last",
     "run_sweep",
-    "sweep_steps",
 ]
 
 UP, DOWN = 0, 1
@@ -49,6 +49,8 @@ UP, DOWN = 0, 1
 class SweepState(NamedTuple):
     """Everything a sweep carries between steps; a pytree of arrays.
 
+    It can be pickled, and it holds the ladder and the tuning, so a sweep can
+    stop after any step and resume elsewhere, given the same model arguments.
     Per-rung buffers have shape ``(2, num_rungs)``, indexed ``[direction,
     rung]`` with direction 0 up and 1 down, and are filled as rungs are
     visited. ``trace_delta`` and ``trace_acceptance`` have shape ``(2,
@@ -68,6 +70,9 @@ class SweepState(NamedTuple):
     num_gradients: jax.Array  # scalar, summed over chains
     trace_delta: jax.Array | None
     trace_acceptance: jax.Array | None
+    betas: jax.Array  # (n,) the ladder
+    tuning: Tuning
+    bootstrap_key: jax.Array  # for the AIS error, used when the sweep finishes
 
 
 def _interp(beta, pilots, values):
@@ -110,12 +115,12 @@ def _density(compiled: CompiledModel, unravel):
     return logdensity
 
 
-def init_sweep(
-    compiled: CompiledModel,
+def new_state(
     betas: jax.Array,
     tuning: Tuning,
     rng_key: jax.Array,
     keep_trace: bool = False,
+    bootstrap_key: jax.Array | None = None,
 ) -> SweepState:
     """The state before step 0: upward chains at the pilot's beta=0 states."""
     position = jnp.concatenate([tuning.positions_beta0, tuning.positions_beta1])
@@ -139,6 +144,9 @@ def init_sweep(
         num_gradients=jnp.zeros((), dtype),
         trace_delta=trace,
         trace_acceptance=trace,
+        betas=betas,
+        tuning=tuning,
+        bootstrap_key=rng_key if bootstrap_key is None else bootstrap_key,
     )
 
 
@@ -167,18 +175,20 @@ def _record_delta(state: SweepState, delta, rungs, weights, floor) -> SweepState
     return state
 
 
-def sweep_steps(
+def advance(
     compiled: CompiledModel,
-    betas: jax.Array,
-    tuning: Tuning,
     state: SweepState,
-    num_steps: int,
+    num_steps,
     *,
     jitter_amount: float = 1.0,
     max_leapfrog_steps: int = 1000,
     chain_batch_size: int | None = None,
 ) -> SweepState:
-    """Run ``num_steps`` steps from ``state.step`` (the caller stays in range)."""
+    """Run up to ``num_steps`` steps from ``state.step``, stopping at the last rung.
+
+    ``num_steps`` may be traced, so one compiled program serves every chunk size.
+    """
+    betas, tuning = state.betas, state.tuning
     n = betas.shape[0]
     num_chains = state.position.shape[0]
     m = num_chains // 2
@@ -253,13 +263,15 @@ def sweep_steps(
             )
         return state
 
+    num_steps = jnp.clip(num_steps, 0, n - state.step)
     return jax.lax.fori_loop(0, num_steps, body, state)
 
 
-def finish_sweep(
-    compiled: CompiledModel, betas: jax.Array, state: SweepState
-) -> SweepState:
-    """Record Delta of the last draws (one more evaluation per chain)."""
+def record_last(compiled: CompiledModel, state: SweepState) -> SweepState:
+    """Record Delta of the last draws (one more evaluation per chain).
+
+    Call it once, after the last step."""
+    betas = state.betas
     n = betas.shape[0]
     m = state.position.shape[0] // 2
     _, unravel = ravel_pytree(compiled.prototype)
@@ -289,17 +301,15 @@ def run_sweep(
 
     @jax.jit
     def run(betas, tuning, rng_key):
-        state = init_sweep(compiled, betas, tuning, rng_key, keep_trace)
-        state = sweep_steps(
+        state = new_state(betas, tuning, rng_key, keep_trace)
+        state = advance(
             compiled,
-            betas,
-            tuning,
             state,
             betas.shape[0],
             jitter_amount=jitter_amount,
             max_leapfrog_steps=max_leapfrog_steps,
             chain_batch_size=chain_batch_size,
         )
-        return finish_sweep(compiled, betas, state)
+        return record_last(compiled, state)
 
     return run(betas, tuning, rng_key)

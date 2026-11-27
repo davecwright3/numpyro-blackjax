@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import functools
 import inspect
 import warnings
 from collections.abc import Callable
@@ -22,9 +24,9 @@ from numpyro_blackjax.mcmc._run import outlier_chains, starting_positions
 from numpyro_blackjax.mcmc.chees import STIFF_RATIO, ChEES
 from numpyro_blackjax.model import ModelCall, compile_model, compile_path
 from numpyro_blackjax.results import TIResult, Tuning
-from numpyro_blackjax.ti import estimators
+from numpyro_blackjax.ti.chunks import finish, start
 from numpyro_blackjax.ti.ladders import check_ladder
-from numpyro_blackjax.ti.sweep import run_sweep
+from numpyro_blackjax.ti.sweep import advance
 
 __all__ = ["ThermodynamicIntegration"]
 
@@ -218,6 +220,14 @@ class ThermodynamicIntegration:
             self.reference_kwargs,
         )
 
+    def _with_ladder(self, ladder) -> ThermodynamicIntegration:
+        """A copy of this sampler on another ladder, with the same settings."""
+        other = copy.copy(self)
+        other.betas = check_ladder(ladder)
+        if not 1 <= self.num_groups <= other.betas.shape[0]:
+            raise ValueError("num_groups must be between 1 and the number of rungs.")
+        return other
+
     def _error_method(self) -> str:
         if self.ti_error != "auto":
             return self.ti_error
@@ -348,6 +358,39 @@ class ThermodynamicIntegration:
             num_gradients=sum(gradients),
         )
 
+    def sweep_fn(self, *model_args, **model_kwargs) -> Callable:
+        """Compile the model and return ``step(state, num_steps) -> SweepState``.
+
+        ``step`` advances a sweep from :func:`~numpyro_blackjax.init_sweep` by up
+        to ``num_steps`` steps and stops at the last rung. It is jitted once:
+        ``num_steps`` is traced, so chunks of any size reuse one program, and
+        splitting a sweep into chunks gives the result of one ``run``, bit for
+        bit. ``step`` holds the model arguments; keep it for the whole sweep.
+        After a resume (a pickled state in a new process), make a new one with
+        the same arguments.
+        """
+        compiled = self._compile(model_args, model_kwargs)
+        advance_jit = jax.jit(
+            functools.partial(
+                advance,
+                compiled,
+                jitter_amount=self.jitter_amount,
+                max_leapfrog_steps=self.max_leapfrog_steps,
+                chain_batch_size=self.chain_batch_size,
+            )
+        )
+
+        def step(state, num_steps):
+            if state.position.shape[1] != compiled.dim:
+                raise ValueError(
+                    f"The state has positions of dimension {state.position.shape[1]}; "
+                    f"the model has {compiled.dim}."
+                )
+            return advance_jit(state, jnp.asarray(num_steps, jnp.int32))
+
+        step.compiled = compiled
+        return step
+
     def run(
         self,
         rng_key: jax.Array,
@@ -365,78 +408,12 @@ class ThermodynamicIntegration:
         Raises ``ValueError`` if :math:`\\Delta` was not finite at any rung,
         naming the rungs: any estimate would then be meaningless.
         """
-        tune_key, sweep_key, bootstrap_key = jax.random.split(rng_key, 3)
         if tuning is None:
+            tune_key = jax.random.split(rng_key, 3)[0]
             tuning = self.tune(tune_key, *model_args, init=init, **model_kwargs)
-        compiled = self._compile(model_args, model_kwargs)
-        m = self.num_chains // 2
-        if tuning.positions_beta0.shape != (m, compiled.dim) or (
-            tuning.positions_beta1.shape != (m, compiled.dim)
-        ):
-            raise ValueError(
-                f"The tuning has states of shape {tuning.positions_beta0.shape}; this "
-                f"sampler needs ({m}, {compiled.dim})."
-            )
-        method = self._error_method()
-        state = run_sweep(
-            compiled,
-            self.betas,
-            tuning,
-            sweep_key,
-            keep_trace=self.store_trace or method == "batches",
-            jitter_amount=self.jitter_amount,
-            max_leapfrog_steps=self.max_leapfrog_steps,
-            chain_batch_size=self.chain_batch_size,
-        )
-        nonfinite = np.flatnonzero(np.asarray(state.num_nonfinite).sum(0))
-        if nonfinite.size:
-            shown = nonfinite[:10].tolist()
-            more = "" if nonfinite.size <= 10 else f" and {nonfinite.size - 10} more"
-            raise ValueError(
-                f"Delta (the log likelihood, or the difference of log joints) was not "
-                f"finite at rungs {shown}{more}, beta = "
-                f"{np.asarray(self.betas)[nonfinite[:10]].tolist()}. Every estimate "
-                "would be meaningless: the model must be finite wherever the "
-                "reference (or prior) has mass."
-            )
-
-        sums = state.ti_sum.reshape(2, m)
-        log_weights = state.log_weight.reshape(2, m)
-        errors = None
-        if method == "batches":
-            errors = tuple(
-                estimators.batches_error(
-                    self.betas, state.trace_delta[d], self.num_groups
-                )
-                for d in range(2)
-            )
-        ti = estimators.ti_estimate(sums[0], sums[1], method, errors=errors)
-        gap = (jnp.mean(sums[1]) - jnp.mean(sums[0]), 2.0 * ti[1], method)
-        estimates = {
-            "ti": ti,
-            "ais": estimators.ais_estimate(log_weights[0], bootstrap_key),
-            "bar": estimators.bar_estimate(log_weights[0], log_weights[1]),
-        }
-        _, unravel = ravel_pytree(compiled.prototype)
-        trace = None
-        if self.store_trace:
-            trace = {"delta": state.trace_delta, "acceptance": state.trace_acceptance}
-        return TIResult(
-            betas=self.betas,
-            estimates=estimates,
-            log_Z=ti[0],
-            log_Z_err=ti[1],
-            gap=gap,
-            delta_mean=state.delta_mean,
-            delta_var=state.delta_var,
-            ti_sums=sums,
-            ais_log_weights=log_weights,
-            acceptance_rate=state.acceptance,
-            num_divergent=state.num_divergent,
-            num_nonfinite=state.num_nonfinite,
-            tuning=tuning,
-            num_gradients=tuning.num_gradients + state.num_gradients,
-            final_positions=jax.vmap(unravel)(state.position),
-            trace=trace,
-            model_call=ModelCall(self.model, model_args, model_kwargs),
+        step = self.sweep_fn(*model_args, **model_kwargs)
+        state = start(self, rng_key, tuning, step.compiled.dim)
+        state = step(state, self.betas.shape[0])
+        return finish(
+            self, state, step.compiled, model_args, model_kwargs, tuning=tuning
         )

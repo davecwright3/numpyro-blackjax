@@ -17,10 +17,15 @@ from numpyro_blackjax.results import (
 )
 from numpyro_blackjax.smc import TemperedSMC
 from numpyro_blackjax.ti import (
+    SweepState,
     ThermodynamicIntegration,
+    finish_sweep,
+    init_sweep,
     ladder_linear,
     ladder_power,
     ladder_sigmoid,
+    neyman_ladder,
+    run_rounds,
 )
 
 __all__ = [
@@ -31,6 +36,7 @@ __all__ = [
     "MCMCResult",
     "NestedSampling",
     "NestedSamplingResult",
+    "SweepState",
     "TIResult",
     "TemperedSMC",
     "TemperedSMCHistory",
@@ -38,9 +44,13 @@ __all__ = [
     "ThermodynamicIntegration",
     "Tuning",
     "compile_model",
+    "finish_sweep",
     "gmm_move",
     "hmc_mutation",
+    "init_sweep",
     "ladder_linear",
     "ladder_power",
     "ladder_sigmoid",
+    "neyman_ladder",
+    "run_rounds",
 ]
