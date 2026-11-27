@@ -1,0 +1,6 @@
+An NVIDIA GPU may be present on this machine, but a CUDA-enabled jaxlib is not installed. Falling back to cpu.
+{"truth": -617.1046853327035, "args": {"rungs": 20000, "first": 250, "seeds": 2, "first_seed": 0, "num_chains": 2, "num_groups": 10, "out": "benchmarks/results/ti-batches-pilot-traces"}}
+{"seed": 0, "ladder": "linear", "ti": -620.6835664657112, "ti_err": 5.896534425937121, "ti_up": -629.5664606842695, "ti_down": -611.8006722471529, "err_up": 7.040716460350472, "err_down": 9.460696838499603, "gap": 17.765788437116612, "wall_s": 1.086081165005453}
+{"seed": 0, "ladder": "neyman", "ti": -616.2758557473234, "ti_err": 0.8123798440763007, "ti_up": -624.3301463100269, "ti_down": -608.2215651846199, "err_up": 1.2099835227945863, "err_down": 1.0843357039272206, "gap": 16.108581125407, "wall_s": 0.8934554649749771}
+{"seed": 1, "ladder": "linear", "ti": -619.9523382668106, "ti_err": 5.47149611467518, "ti_up": -634.1496991592338, "ti_down": -605.7549773743874, "err_up": 6.063225513733415, "err_down": 9.10968579596654, "gap": 28.39472178484641, "wall_s": 0.9109473360003904}
+{"seed": 1, "ladder": "neyman", "ti": -618.6798486127432, "ti_err": 1.2603578687293884, "ti_up": -624.3431066980609, "ti_down": -613.0165905274256, "err_up": 1.7162746927672066, "err_down": 1.846187695777213, "gap": 11.326516170635273, "wall_s": 0.9089494419749826}
