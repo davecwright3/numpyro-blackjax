@@ -213,7 +213,8 @@ from numpyro_blackjax import ThermodynamicIntegration, ladder_power
 ti = ThermodynamicIntegration(model, num_chains=64, ladder=2000)
 result = ti.run(jax.random.key(0), y)
 result.log_Z, result.log_Z_err  # the TI estimate
-result.estimates  # {"ti", "ais", "bar"}: (value, error, method)
+result.estimates["bar"]  # (value, error, method): Bennett's acceptance ratio
+result.estimates  # {"ti", "ais", "bar"}
 result.gap  # downward minus upward TI; many errors wide means too few rungs
 ```
 
@@ -228,6 +229,11 @@ direction, the `ti` error comes from each chain's trace along the ladder (`"batc
 otherwise it comes from the scatter between chains.
 With one chain per direction that error does not capture lag bias and can be too small;
 check `gap`, and use more rungs or chains if it is many errors wide.
+
+Compare `bar` with `log_Z`. On the 20-D Gaussian of `tests/test_ti.py`, with 64 chains
+and 16 seeds per setting (`benchmarks/results/2026-11-27_ti-lag`), BAR's bias was
+consistent with zero from 1000 linear rungs on, while TI was still up to 0.9 below the
+truth there. On 250 linear rungs both were biased: BAR by 2 to 3 and TI by 6 to 7.
 
 `run(key, ..., tuning=ti.tune(key0, ...))` reuses a tuning, which is a NamedTuple of
 arrays that can be pickled. For a Bayes factor, pass `reference=` and `init=` draws from
