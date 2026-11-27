@@ -1,4 +1,4 @@
-"""Summarize a benchmarks/ti_lag.py run: bias, spread and z per configuration.
+"""Summarize a benchmarks/ti_lag.py or ti_neyman.py run: bias, spread and z per configuration.
 
 pixi run python benchmarks/ti_lag_summary.py benchmarks/results/<run>/output.txt
 """
@@ -23,10 +23,14 @@ def main(path):
             rows.append(rec)
     groups = defaultdict(list)
     for r in rows:
-        groups[(r.get("ladder", "linear"), r["rungs"], r["scale"])].append(r)
+        if "method" in r:
+            key = (f"{r['method']}<{r['first']}", r["rungs"], 1.0)
+        else:
+            key = (r.get("ladder", "linear"), r["rungs"], r["scale"])
+        groups[key].append(r)
     print(f"truth {truth:.3f}; seeds per row {len(next(iter(groups.values())))}")
-    head = "ladder   rungs scale grads/ch  gap   "
-    names = ("ti", "ss", "ais", "bar")
+    head = "ladder         rungs scale grads/ch  gap   "
+    names = tuple(n for n in ("ti", "ss", "ais", "bar") if n in rows[0])
     print(
         head
         + "".join(f"{n + ' bias+-se':>16} {'sd':>6} {'err':>6} {'z':>6}" for n in names)
@@ -36,7 +40,7 @@ def main(path):
         k = len(g)
         grads = sum(r["sweep_grads_per_chain"] for r in g) / k
         gap = sum(r["gap"] for r in g) / k
-        line = f"{key[0]:8} {key[1]:5d} {key[2]:5g} {grads:8.0f} {gap:6.1f}"
+        line = f"{key[0]:14} {key[1]:5d} {key[2]:5g} {grads:8.0f} {gap:6.1f}"
         for n in names:
             vals = [r[n] - truth for r in g]
             mean = sum(vals) / k
