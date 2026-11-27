@@ -62,13 +62,13 @@ class TemperedSMCResultAdapter(_ResultAdapter):
 
     def __init__(self, result: TemperedSMCResult, run: int | None):
         stopped = np.asarray(result.reached_max_steps)
-        selected = np.flatnonzero(stopped if run is None else stopped[[run]])
-        if selected.size:
-            runs = list(selected) if run is None else [run]
+        runs = range(stopped.shape[0]) if run is None else [run]
+        stopped_runs = [r for r in runs if stopped[r]]
+        if stopped_runs:
             raise ValueError(
-                f"Run(s) {runs} stopped at max_steps before reaching lambda = 1, so "
-                "their particles are not posterior draws. Pass run= to export a run "
-                "that finished, or rerun with a larger max_steps."
+                f"Run(s) {stopped_runs} stopped at max_steps before reaching "
+                "lambda = 1, so their particles are not posterior draws. Pass run= "
+                "to export a run that finished, or rerun with a larger max_steps."
             )
         self._samples = result.get_samples(run)
         num = jax.tree.leaves(self._samples)[0].shape[0]

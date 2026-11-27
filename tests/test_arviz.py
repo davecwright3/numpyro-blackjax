@@ -160,7 +160,8 @@ def test_smc_max_steps_raises(run):
         result = TemperedSMC(
             model, num_particles=64, num_independent_runs=2, max_steps=1
         ).run(jax.random.key(9), Y, scale=SCALE)
-    with pytest.raises(ValueError, match="max_steps"):
+    runs = "0, 1" if run is None else "0"
+    with pytest.raises(ValueError, match=rf"Run\(s\) \[{runs}\] stopped at max_steps"):
         result.to_arviz_adapter(run)
 
 
