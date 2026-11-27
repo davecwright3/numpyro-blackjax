@@ -16,6 +16,7 @@ import numpyro
 import numpyro.distributions as dist
 import pytest
 from scipy import integrate, stats
+from scipy.special import logsumexp
 from test_paths import NOISE_REF
 from test_paths import log_evidence as path_log_evidence
 from test_paths import model as path_model
@@ -343,41 +344,61 @@ def toy_model_b():
     )
 
 
+def toy_log_lik_a(s1):
+    v = TOY_NOISE**2 + s1
+    return -TOY_N * np.log(2 * np.pi * v) - 0.5 * (TOY_X + TOY_Y) / v
+
+
+def toy_log_lik_b(s1, s2):
+    a, b = TOY_NOISE**2 + s1 + s2, TOY_NOISE**2 + s1 + 10 * s2
+    return -TOY_N / 2 * np.log((2 * np.pi) ** 2 * a * b) - 0.5 * (TOY_X / a + TOY_Y / b)
+
+
 def toy_log_bf():
-    """ln(Z_B / Z_A) by quadrature (Malnati et al. eqs. 34 and 38)."""
-    n2, c = TOY_NOISE**2, -300.0
+    """ln(Z_B / Z_A) by quadrature (Malnati et al. eqs. 34 and 38).
 
-    def log_a(s1):
-        v = n2 + s1
-        return -TOY_N * np.log(2 * np.pi * v) - 0.5 * (TOY_X + TOY_Y) / v
+    Model B's posterior mode sits on the boundary s1 = 0, so the 2-D integral is
+    nested ``quad`` with breakpoints near 0 (a single ``dblquad`` under-resolved
+    it by 0.089).
+    """
+    c = -300.0
+    opts = dict(points=[1.0, 5.0, 20.0], limit=500, epsabs=0, epsrel=1e-12)
 
-    def log_b(s1, s2):
-        a, b = n2 + s1 + s2, n2 + s1 + 10 * s2
-        return -TOY_N / 2 * np.log((2 * np.pi) ** 2 * a * b) - 0.5 * (
-            TOY_X / a + TOY_Y / b
-        )
+    def quad(f):
+        return integrate.quad(f, 0, 100, **opts)[0]
 
-    z_a = integrate.quad(lambda s: np.exp(log_a(s) - c), 0, 100, limit=500)[0] / 100
-    z_b = (
-        integrate.dblquad(
-            lambda s2, s1: np.exp(log_b(s1, s2) - c),
-            0,
-            100,
-            0,
-            100,
-            epsabs=0,
-            epsrel=1e-10,
-        )[0]
-        / 1e4
-    )
+    z_a = quad(lambda s1: np.exp(toy_log_lik_a(s1) - c)) / 100
+    z_b = quad(lambda s1: quad(lambda s2: np.exp(toy_log_lik_b(s1, s2) - c))) / 1e4
     return np.log(z_b) - np.log(z_a)
+
+
+def toy_log_bf_trapezoid(num_points):
+    """ln(Z_B / Z_A) by the trapezoid rule in log space, on s = 100 u^3."""
+    s = 100.0 * np.linspace(0.0, 1.0, num_points) ** 3
+    half_widths = np.log(np.diff(s) / 2)
+
+    def log_trapezoid(log_f):  # integrates over the last axis
+        pairs = np.logaddexp(log_f[..., 1:], log_f[..., :-1])
+        return logsumexp(pairs + half_widths, -1)
+
+    log_z_a = log_trapezoid(toy_log_lik_a(s)) - np.log(100)
+    inner = log_trapezoid(toy_log_lik_b(s[:, None], s[None, :]))
+    return log_trapezoid(inner) - np.log(1e4) - log_z_a
+
+
+def test_toy_truth_converged():
+    # two independent integrations of the toy model's ln BF agree to 1e-3
+    quadrature = toy_log_bf()
+    coarse, fine = toy_log_bf_trapezoid(1000), toy_log_bf_trapezoid(2000)
+    assert abs(fine - coarse) < 1e-4, (coarse, fine)
+    assert abs(quadrature - fine) < 1e-3, (quadrature, fine)
 
 
 @pytest.mark.slow
 def test_paper_toy_model():
-    # The paper gives no noise width; with n = 1 the quadrature truth is 27.3804.
+    # The paper gives no noise width; with n = 1 the quadrature truth is 27.4689.
     log_bf = toy_log_bf()
-    assert abs(log_bf - 27.3804) < 1e-3
+    assert abs(log_bf - 27.4689) < 1e-3
     init = compile_model(toy_model_a).sample_prior(jax.random.key(0), 32)
     sampler = ThermodynamicIntegration(
         toy_model_b, toy_model_a, num_chains=64, ladder=5000
