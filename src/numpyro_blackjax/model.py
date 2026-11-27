@@ -103,8 +103,8 @@ class CompiledModel(NamedTuple):
     likelihood_sites: tuple[str, ...]
     logjoint_fn: Callable[[Position], jax.Array]
     tempered_logdensity_fn: Callable[[Position, jax.Array], jax.Array]
-    split_fn: Callable[[Position, tuple[str, ...]], tuple] | None = None
-    complete_fn: Callable[[jax.Array, Position], Position] | None = None
+    split_fn: Callable[[Position, tuple[str, ...]], tuple]
+    complete_fn: Callable[[jax.Array, Position], Position]
 
 
 def _base_distribution(fn: Any) -> Any:
@@ -451,20 +451,17 @@ def compile_path(
         of the sites only the other model has. That prior comes from the other
         model's own trace, so no likelihood is evaluated twice.
         """
-        if union:
-            prior, likelihood, extra_model = target.split_fn(position, only_model)
-            ref_prior, ref_likelihood, extra_ref = ref.split_fn(position, only_ref)
-            joint = prior + likelihood + extra_ref
-            ref_joint = ref_prior + ref_likelihood + extra_model
-        else:
-            joint, ref_joint = target.logjoint_fn(position), ref.logjoint_fn(position)
+        prior, likelihood, extra_model = target.split_fn(position, only_model)
+        ref_prior, ref_likelihood, extra_ref = ref.split_fn(position, only_ref)
+        joint = prior + likelihood + extra_ref
+        ref_joint = ref_prior + ref_likelihood + extra_model
         difference = jnp.where(
             jnp.isfinite(joint) & jnp.isfinite(ref_joint), joint - ref_joint, jnp.nan
         )
         return ref_joint, _sanitise(difference)
 
     def logprior_fn(position: Position) -> jax.Array:
-        return joints(position)[0] if union else ref.logjoint_fn(position)
+        return joints(position)[0]
 
     def loglikelihood_fn(position: Position) -> jax.Array:
         return joints(position)[1]
