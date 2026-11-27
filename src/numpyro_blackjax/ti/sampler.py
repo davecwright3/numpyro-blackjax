@@ -18,6 +18,7 @@ from jax.flatten_util import ravel_pytree
 
 from numpyro_blackjax.geometry import ravel_particles
 from numpyro_blackjax.mcmc._chees_warmup import (
+    healthy_start,
     settle_chains,
     within_chain_chees_warmup,
 )
@@ -52,11 +53,7 @@ def pilot_start(logdensity, step_sizes, inverse_mass_matrices):
     chains, and the number flagged.
     """
     flagged = outlier_chains(logdensity, _CHEES["outlier_threshold"])
-    healthy = ~flagged
-    step = jnp.exp(jnp.nanmedian(jnp.where(healthy, jnp.log(step_sizes), jnp.nan)))
-    imm = jnp.sum(
-        jnp.where(healthy[:, None], inverse_mass_matrices, 0.0), axis=0
-    ) / jnp.maximum(healthy.sum(), 1)
+    step, imm = healthy_start(step_sizes, inverse_mass_matrices, flagged)
     return step, imm, flagged.sum()
 
 

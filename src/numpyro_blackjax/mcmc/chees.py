@@ -14,6 +14,7 @@ from blackjax.adaptation.base import get_filter_adapt_info_fn
 
 from numpyro_blackjax._progress import Progress
 from numpyro_blackjax.mcmc._chees_warmup import (
+    healthy_start,
     settle_chains,
     within_chain_chees_warmup,
 )
@@ -389,17 +390,9 @@ class ChEES:
                 flagged = outlier_chains(states.logdensity, self.outlier_threshold)
                 outliers_first = flagged.sum()
                 if independent:
-                    # the second phase starts from the healthy chains' tuning
-                    healthy = ~flagged
-                    step_size = jnp.exp(
-                        jnp.nanmedian(
-                            jnp.where(healthy, jnp.log(settled.step_sizes), jnp.nan)
-                        )
+                    step_size, initial_imm = healthy_start(
+                        settled.step_sizes, settled.inverse_mass_matrices, flagged
                     )
-                    initial_imm = jnp.sum(
-                        jnp.where(healthy[:, None], settled.inverse_mass_matrices, 0.0),
-                        axis=0,
-                    ) / jnp.maximum(healthy.sum(), 1)
                 if self.restart_outliers == "frozen":
                     flagged = flagged & (last_acceptance < FROZEN_ACCEPTANCE)
                 carried = states if independent else states.position

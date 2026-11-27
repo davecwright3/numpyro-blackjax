@@ -44,6 +44,7 @@ from numpyro_blackjax._compat import (
 
 __all__ = [
     "SettledChains",
+    "healthy_start",
     "independent_warmup",
     "settle_chains",
     "within_chain_chees_warmup",
@@ -262,6 +263,20 @@ def unsettled_chains(logdensity, step_sizes, outlier_threshold, stiff_ratio):
 
     stiff = step_sizes < jnp.median(step_sizes) / stiff_ratio
     return outlier_chains(logdensity, outlier_threshold) | stiff
+
+
+def healthy_start(step_sizes, inverse_mass_matrices, flagged):
+    """Where the second warmup phase starts after :func:`settle_chains`.
+
+    The median step size and the mean diagonal inverse mass matrix of the
+    chains not ``flagged``; a flagged chain changes neither.
+    """
+    healthy = ~flagged
+    step_size = jnp.exp(jnp.nanmedian(jnp.where(healthy, jnp.log(step_sizes), jnp.nan)))
+    inverse_mass_matrix = jnp.sum(
+        jnp.where(healthy[:, None], inverse_mass_matrices, 0.0), axis=0
+    ) / jnp.maximum(healthy.sum(), 1)
+    return step_size, inverse_mass_matrix
 
 
 def settle_chains(
