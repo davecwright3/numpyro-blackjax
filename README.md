@@ -173,11 +173,16 @@ path = TemperedSMC(model_b, reference=model_a, init=first, num_particles=2048).r
 path.log_Z  # log(Z_b / Z_a)
 ```
 
-Both models must have the same latent sites and supports. To use a site in one model
-only, add it to the other with its prior and no likelihood. On the nested Gaussian models in
-`tests/test_paths.py`, its scatter between runs was under half that of the difference of
-two separate evidences. `init` also accepts an `MCMCResult`
-or a `NestedSamplingResult` of the reference model.
+A latent site in both models must have the same shape and support in each. The models may
+differ in their other sites: the path then runs over the union of the sites, and each
+model's density gains the prior of the sites only the other model has. Starting points
+from the reference lack the sites only the model has; those are drawn from the model's
+prior given the other sites. A prior written as `numpyro.factor` counts as likelihood and
+is not carried over, so write such priors as `sample` sites.
+
+On the nested Gaussian models in `tests/test_paths.py`, the direct path's scatter between
+runs was under half that of the difference of two separate evidences. `init` also accepts
+an `MCMCResult` or a `NestedSamplingResult` of the reference model.
 
 Tempering cannot keep a mode whose share of the tempered posterior becomes tiny at
 intermediate temperatures. With two equally weighted modes in 10 dimensions, one 3 times
