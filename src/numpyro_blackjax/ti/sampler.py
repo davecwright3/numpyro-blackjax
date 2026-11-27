@@ -32,8 +32,6 @@ from numpyro_blackjax.ti.sweep import SweepState, advance
 
 __all__ = ["ThermodynamicIntegration"]
 
-# neyman_ladder's default number of groups, used for the adaptive second round.
-NEYMAN_GROUPS = 10
 
 # The pilots are ChEES warmups with ChEES's defaults, read from its signature
 # so that they stay one source of truth.
@@ -426,13 +424,12 @@ class ThermodynamicIntegration:
         if not self.adapt:
             return self._sweep(rng_key, tuning, model_args, model_kwargs)
         n = self.betas.shape[0]
-        num_groups = min(NEYMAN_GROUPS, min(self.first_rungs, n))
         first, second = self._rounds(
             (first_key, second_key),
             tuning,
             ladder_linear(min(self.first_rungs, n)),
             (n,),
-            {"num_groups": num_groups},
+            {},
             model_args,
             model_kwargs,
         )

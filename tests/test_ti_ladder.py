@@ -183,6 +183,16 @@ def test_run_rounds(monkeypatch):
     assert all(np.isfinite(float(r.log_Z)) for r in results)
 
 
+def test_groups_clipped():
+    # More groups than old rungs: one group per rung, the same ladder as
+    # num_groups equal to the number of rungs.
+    betas = ladder_linear(5)
+    result = synthetic_result(betas, jnp.arange(1.0, 6.0), 4)
+    np.testing.assert_array_equal(
+        neyman_ladder(result, 50), neyman_ladder(result, 50, num_groups=5)
+    )
+
+
 @pytest.mark.parametrize("name", ["init_sweep", "finish_sweep", "run_rounds"])
 def test_module_functions_removed(name):
     # The chunk and rounds API are methods of the sampler only.

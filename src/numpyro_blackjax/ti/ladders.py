@@ -168,7 +168,8 @@ def neyman_ladder(
           chains rather than along the ladder, so it needs at least 4 chains in
           total; with fewer it raises ``ValueError``.
     num_groups
-        Runs of rungs for ``"groups"``.
+        Runs of rungs for ``"groups"``; a number above the old number of rungs
+        gives one run per rung.
     window
         Moving-average width in rungs for ``"smoothed"``.
     floor
@@ -181,8 +182,8 @@ def neyman_ladder(
     ------
     ValueError
         For a ``method`` other than the two above, a ``num_rungs`` below 2, a
-        ``floor`` outside ``(0, 1)``, ``num_groups`` outside 1 to the old
-        number of rungs, or ``"smoothed"`` with fewer than 4 chains.
+        ``floor`` outside ``(0, 1)``, ``num_groups`` below 1, or
+        ``"smoothed"`` with fewer than 4 chains.
     """
     _check_count(num_rungs)
     if method not in NEYMAN_METHODS:
@@ -194,12 +195,9 @@ def neyman_ladder(
     var = np.asarray(result.delta_var, dtype=float)
     n = betas.size
     if method == "groups":
-        if not 1 <= num_groups <= n:
-            raise ValueError(
-                f"num_groups must be between 1 and the number of rungs ({n}); got "
-                f"{num_groups!r}."
-            )
-        groups = np.array_split(np.arange(n), num_groups)
+        if not num_groups >= 1:
+            raise ValueError(f"num_groups must be at least 1; got {num_groups!r}.")
+        groups = np.array_split(np.arange(n), min(int(num_groups), n))
         edges = np.array([betas[g[0]] for g in groups] + [1.0])
         sigma = np.array([_pooled_sd(mean[:, g], var[:, g], axis=None) for g in groups])
     else:
