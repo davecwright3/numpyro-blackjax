@@ -29,6 +29,7 @@ from numpyro_blackjax.mcmc._run import (
 from numpyro_blackjax.mcmc._run import (
     restart_outliers as restart_outlier_chains,
 )
+from numpyro_blackjax.model import ModelCall
 from numpyro_blackjax.results import MCMCResult
 
 __all__ = ["ChEES"]
@@ -276,6 +277,7 @@ class ChEES:
         Warns with a ``UserWarning`` about outlier chains, as described under
         ``outlier_threshold``.
         """
+        model_call = ModelCall(self.model, model_args, model_kwargs)
         compiled, logdensity_fn = compile_for_mcmc(self.model, model_args, model_kwargs)
         init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
         positions = starting_positions(
@@ -284,7 +286,7 @@ class ChEES:
             init_key,
             self.num_chains,
             self.superchains,
-            model_call=(self.model, model_args, model_kwargs),
+            model_call=model_call,
         )
         per_chain = self.warmup == "per_chain"
         independent = per_chain and self.first_phase_fraction > 0
@@ -511,7 +513,5 @@ class ChEES:
             superchain_size=self.superchain_size,
             num_warmup_gradients=float(warmup_gradients),
             extra_fields=extras,
-            model=self.model,
-            model_args=model_args,
-            model_kwargs=model_kwargs,
+            model_call=model_call,
         )

@@ -15,7 +15,7 @@ from numpyro_blackjax.kernels import (
     Mutation,
     hmc_mutation,
 )
-from numpyro_blackjax.model import compile_model, compile_path
+from numpyro_blackjax.model import ModelCall, compile_model, compile_path
 from numpyro_blackjax.results import TemperedSMCHistory, TemperedSMCResult
 from numpyro_blackjax.smc import step
 
@@ -248,7 +248,5 @@ class TemperedSMC:
             reached_max_steps=reached_max_steps,
             history=history,
             _constrain=compiled.constrain,
-            model=self.model,
-            model_args=model_args,
-            model_kwargs=model_kwargs,
+            model_call=ModelCall(self.model, model_args, model_kwargs),
         )

@@ -15,14 +15,13 @@ class ResultAdapter(NumPyroInferenceAdapter):
     """
 
     def __init__(self, result, samples, sample_dims, sample_stats=None):
-        if result.model is None:
-            raise ValueError("The result does not hold the model it was run on.")
         leaf = jax.tree.leaves(samples)[0]
+        model, model_args, model_kwargs = result.model_call
         super().__init__(
             result,
-            model=result.model,
-            model_args=result.model_args,
-            model_kwargs=result.model_kwargs,
+            model=model,
+            model_args=model_args,
+            model_kwargs=model_kwargs,
             sample_shape=tuple(leaf.shape[: len(sample_dims)]),
         )
         self._samples = samples

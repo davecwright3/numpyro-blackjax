@@ -11,7 +11,7 @@ from jax.flatten_util import ravel_pytree
 
 from numpyro_blackjax._init import initial_particles
 from numpyro_blackjax.geometry import ravel_particles
-from numpyro_blackjax.model import CompiledModel, compile_model
+from numpyro_blackjax.model import CompiledModel, ModelCall, compile_model
 
 
 def posterior_logdensity(compiled: CompiledModel) -> Callable:
@@ -199,7 +199,7 @@ SVI_LEARNING_RATE = 0.01
 
 
 def svi_positions(
-    model_call: tuple[Callable, tuple, dict],
+    model_call: ModelCall,
     guide: Any,
     compiled: CompiledModel,
     rng_key: jax.Array,
@@ -280,7 +280,7 @@ def starting_positions(
     rng_key: jax.Array,
     num_chains: int,
     superchains: int | None = None,
-    model_call: tuple[Callable, tuple, dict] | None = None,
+    model_call: ModelCall | None = None,
 ) -> Any:
     """Starting positions with leaves ``(num_chains, ...)``.
 
@@ -289,7 +289,7 @@ def starting_positions(
     ``k*M .. (k+1)*M - 1`` all start at point k, the layout nested R-hat
     needs. With superchains and ``init="pathfinder"``,
     each superchain's point comes from its own path. ``"advi"`` and
-    autoguides need ``model_call``, ``(model, model_args, model_kwargs)``, or
+    autoguides need ``model_call``, a :class:`ModelCall`, or
     this function raises ``ValueError``.
     """
     is_pathfinder = isinstance(init, str) and init == "pathfinder"

@@ -25,6 +25,7 @@ from numpyro_blackjax.mcmc._run import (
     sample_chains,
     starting_positions,
 )
+from numpyro_blackjax.model import ModelCall
 from numpyro_blackjax.results import MCMCResult
 
 __all__ = ["AdjustedMCLMC"]
@@ -317,6 +318,7 @@ class AdjustedMCLMC:
         ``inverse_mass_matrix``. Its ``warmup_acceptance_rate`` is NaN during
         the trajectory-length pilot.
         """
+        model_call = ModelCall(self.model, model_args, model_kwargs)
         compiled, logdensity_fn = compile_for_mcmc(self.model, model_args, model_kwargs)
         init_key, warmup_key, sample_key = jax.random.split(rng_key, 3)
         positions = starting_positions(
@@ -325,7 +327,7 @@ class AdjustedMCLMC:
             init_key,
             self.num_chains,
             self.superchains,
-            model_call=(self.model, model_args, model_kwargs),
+            model_call=model_call,
         )
         logdensity_fn, positions, unflatten_draws = flatten_positions(
             compiled, logdensity_fn, positions
@@ -440,7 +442,5 @@ class AdjustedMCLMC:
             superchain_size=self.superchain_size,
             num_warmup_gradients=float(gradients),
             extra_fields=extras,
-            model=self.model,
-            model_args=model_args,
-            model_kwargs=model_kwargs,
+            model_call=model_call,
         )

@@ -13,7 +13,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax.scipy.special import logsumexp
 
-from numpyro_blackjax.model import compile_model
+from numpyro_blackjax.model import ModelCall, compile_model
 
 __all__ = ["NestedSampling", "NestedSamplingResult"]
 
@@ -50,9 +50,9 @@ class NestedSamplingResult:
     reached_max_steps
         True if the run stopped at ``max_steps`` before the termination
         criterion.
-    model, model_args, model_kwargs
-        The model and the arguments ``run`` passed to it, for
-        :meth:`to_arviz_adapter`.
+    model_call
+        The model and the arguments ``run`` passed to it, a
+        :class:`~numpyro_blackjax.model.ModelCall`.
     """
 
     positions: Any
@@ -67,9 +67,7 @@ class NestedSamplingResult:
     num_likelihood_evaluations: int
     reached_max_steps: bool
     _constrain: Callable = dataclasses.field(repr=False)
-    model: Callable | None = dataclasses.field(default=None, repr=False)
-    model_args: tuple = dataclasses.field(default=(), repr=False)
-    model_kwargs: dict = dataclasses.field(default_factory=dict, repr=False)
+    model_call: ModelCall = dataclasses.field(kw_only=True, repr=False)
 
     @property
     def num_points(self) -> int:
@@ -317,7 +315,5 @@ class NestedSampling:
             num_likelihood_evaluations=num_evaluations,
             reached_max_steps=reached_max_steps,
             _constrain=compiled.constrain,
-            model=self.model,
-            model_args=model_args,
-            model_kwargs=model_kwargs,
+            model_call=ModelCall(self.model, model_args, model_kwargs),
         )

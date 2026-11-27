@@ -11,6 +11,8 @@ import jax.numpy as jnp
 import numpy as np
 from jax.scipy.special import logsumexp
 
+from numpyro_blackjax.model import ModelCall
+
 __all__ = ["MCMCResult", "TemperedSMCHistory", "TemperedSMCResult"]
 
 
@@ -70,9 +72,9 @@ class TemperedSMCResult:
         Per-step diagnostics: a :class:`TemperedSMCHistory` with arrays of
         shape ``(num_runs, max_steps)``, for example
         ``history.acceptance_rate``.
-    model, model_args, model_kwargs
-        The model and the arguments ``run`` passed to it, for
-        :meth:`to_arviz_adapter`.
+    model_call
+        The model and the arguments ``run`` passed to it, a
+        :class:`~numpyro_blackjax.model.ModelCall`.
     """
 
     particles: Any
@@ -81,9 +83,7 @@ class TemperedSMCResult:
     reached_max_steps: jax.Array
     history: TemperedSMCHistory
     _constrain: Callable = dataclasses.field(repr=False)
-    model: Callable | None = dataclasses.field(default=None, repr=False)
-    model_args: tuple = dataclasses.field(default=(), repr=False)
-    model_kwargs: dict = dataclasses.field(default_factory=dict, repr=False)
+    model_call: ModelCall = dataclasses.field(kw_only=True, repr=False)
 
     @property
     def num_runs(self) -> int:
@@ -193,9 +193,9 @@ class MCMCResult:
     extra_fields
         The per-draw stats requested with the sampler's ``extra_fields``, each
         of shape ``(num_chains, num_samples)``. Empty by default.
-    model, model_args, model_kwargs
-        The model and the arguments ``run`` passed to it, for
-        :meth:`to_arviz_adapter`.
+    model_call
+        The model and the arguments ``run`` passed to it, a
+        :class:`~numpyro_blackjax.model.ModelCall`.
     """
 
     positions: Any
@@ -209,9 +209,7 @@ class MCMCResult:
     num_warmup_gradients: Any = None
     superchain_size: int | None = None
     extra_fields: dict = dataclasses.field(default_factory=dict)
-    model: Callable | None = dataclasses.field(default=None, repr=False)
-    model_args: tuple = dataclasses.field(default=(), repr=False)
-    model_kwargs: dict = dataclasses.field(default_factory=dict, repr=False)
+    model_call: ModelCall = dataclasses.field(kw_only=True, repr=False)
 
     @property
     def num_chains(self) -> int:

@@ -35,6 +35,14 @@ CONSTRAIN_BATCH_SIZE = 4096
 Position = dict[str, jax.Array]
 
 
+class ModelCall(NamedTuple):
+    """A model and the arguments a sampler's ``run`` passed to it."""
+
+    model: Callable
+    args: tuple
+    kwargs: dict
+
+
 class CompiledModel(NamedTuple):
     """A NumPyro model split into prior and likelihood in unconstrained space.
 

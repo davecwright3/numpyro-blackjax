@@ -10,6 +10,7 @@ import pytest
 from numpyro.infer import log_likelihood
 
 from numpyro_blackjax import AdjustedMCLMC, ChEES, NestedSampling, TemperedSMC
+from numpyro_blackjax.model import ModelCall
 
 Y = jnp.array([0.3, -1.2, 2.1, 0.8])
 SCALE = 1.5
@@ -183,3 +184,14 @@ def test_smc_with_reference_exports_the_target():
     np.testing.assert_array_equal(
         tree["log_likelihood"]["y"].values, np.asarray(expected)
     )
+
+
+@pytest.mark.parametrize("name", ["chees", "amclmc", "smc", "nested"])
+def test_model_call(name, request):
+    result = request.getfixturevalue(name) if name in ("smc", "nested") else run(name)
+    call = result.model_call
+    assert isinstance(call, ModelCall)
+    assert call.model is model
+    assert call.args[0] is Y
+    assert call.kwargs == {"scale": SCALE}
+    assert not hasattr(result, "model")
