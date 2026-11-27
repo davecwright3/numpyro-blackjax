@@ -1,13 +1,9 @@
-"""Run a thermodynamic-integration sweep in chunks, and resume it.
+"""Start and finish a thermodynamic-integration sweep.
 
-:meth:`ThermodynamicIntegration.run` is :func:`init_sweep`, one call of the
-``step`` that :meth:`~ThermodynamicIntegration.sweep_fn` returns over every
-step, and :func:`finish_sweep`. Calling ``step`` several times instead, with
-any chunk sizes, gives the same result bit for bit. The
-:class:`~numpyro_blackjax.ti.sweep.SweepState` between chunks is a NamedTuple
-of arrays that holds the ladder and the tuning; it can be pickled to resume
-the sweep in another process. The model arguments are not in it: ``step``
-holds them, and :func:`init_sweep` and :func:`finish_sweep` take the same ones.
+:meth:`~numpyro_blackjax.ThermodynamicIntegration.run` is :func:`start`, one call of
+the ``step`` that :meth:`~numpyro_blackjax.ThermodynamicIntegration.sweep_fn`
+returns over every step, and :func:`finish`. The sampler's ``init_sweep`` and
+``finish_sweep`` methods call them for a sweep run in chunks.
 """
 
 from __future__ import annotations
@@ -24,27 +20,16 @@ from numpyro_blackjax.results import TIResult, Tuning
 from numpyro_blackjax.ti import estimators
 from numpyro_blackjax.ti.sweep import SweepState, new_state, record_last
 
-__all__ = ["SweepState", "finish_sweep", "init_sweep"]
+__all__ = ["finish", "start"]
 
 
-def init_sweep(
-    sampler, rng_key: jax.Array, *model_args, tuning: Tuning, **model_kwargs
-) -> SweepState:
-    """The state before the first step of ``sampler``'s sweep.
+def start(betas, num_chains, keep_trace, rng_key, tuning: Tuning, dim) -> SweepState:
+    """The state before the first step, for a model of dimension ``dim``.
 
-    The keys come from ``rng_key`` as in
-    :meth:`~numpyro_blackjax.ThermodynamicIntegration.run`, so the finished
-    sweep equals ``run(rng_key, ..., tuning=tuning)``. The model is compiled
-    to check ``tuning``; raises ``ValueError`` if it was made for another
-    number of chains or another model.
+    Raises ``ValueError`` if ``tuning`` was made for another number of chains or
+    another model.
     """
-    compiled = sampler._compile(model_args, model_kwargs)
-    return start(sampler, rng_key, tuning, compiled.dim)
-
-
-def start(sampler, rng_key, tuning, dim) -> SweepState:
-    """:func:`init_sweep` for a model of dimension ``dim``."""
-    m = sampler.num_chains // 2
+    m = num_chains // 2
     for positions in (tuning.positions_beta0, tuning.positions_beta1):
         if positions.shape != (m, dim):
             raise ValueError(
@@ -52,26 +37,18 @@ def start(sampler, rng_key, tuning, dim) -> SweepState:
                 f"needs ({m}, {dim})."
             )
     _, sweep_key, bootstrap_key = jax.random.split(rng_key, 3)
-    return new_state(
-        sampler.betas, tuning, sweep_key, sampler.store_trace, bootstrap_key
-    )
+    return new_state(betas, tuning, sweep_key, keep_trace, bootstrap_key)
 
 
-def finish_sweep(sampler, state: SweepState, *model_args, **model_kwargs) -> TIResult:
+def finish(
+    state: SweepState, compiled, model_call: ModelCall, tuning: Tuning | None = None
+) -> TIResult:
     """Record the last draws and compute the estimates of a finished sweep.
 
-    Compiles the model once more, for its last evaluation of :math:`\\Delta`
-    and to map the final positions back to sites. Raises ``ValueError`` if the
-    sweep has steps left, or if :math:`\\Delta` was not finite at any rung
+    ``tuning`` replaces the state's copy in the result. Raises ``ValueError`` if
+    the sweep has steps left, or if :math:`\\Delta` was not finite at any rung
     (naming the rungs).
     """
-    compiled = sampler._compile(model_args, model_kwargs)
-    return finish(sampler, state, compiled, model_args, model_kwargs)
-
-
-def finish(sampler, state, compiled, model_args, model_kwargs, tuning=None) -> TIResult:
-    """:func:`finish_sweep` with the model compiled; ``tuning`` replaces the
-    state's copy in the result."""
     betas = state.betas
     n = betas.shape[0]
     if int(state.step) != n:
@@ -104,7 +81,7 @@ def finish(sampler, state, compiled, model_args, model_kwargs, tuning=None) -> T
     }
     _, unravel = ravel_pytree(compiled.prototype)
     trace = None
-    if sampler.store_trace:
+    if state.trace_delta is not None:
         trace = {"delta": state.trace_delta, "acceptance": state.trace_acceptance}
     return TIResult(
         betas=betas,
@@ -123,5 +100,5 @@ def finish(sampler, state, compiled, model_args, model_kwargs, tuning=None) -> T
         num_gradients=tuning.num_gradients + state.num_gradients,
         final_positions=jax.vmap(unravel)(state.position),
         trace=trace,
-        model_call=ModelCall(sampler.model, model_args, model_kwargs),
+        model_call=model_call,
     )

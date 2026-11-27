@@ -25,8 +25,6 @@ from test_tempered_gaussian import PRIOR_SD, analytic, data, gaussian_model
 
 from numpyro_blackjax import (
     ThermodynamicIntegration,
-    finish_sweep,
-    init_sweep,
     ladder_linear,
     ladder_power,
     ladder_sigmoid,
@@ -538,9 +536,9 @@ def test_adapt_false_unchanged():
     np.testing.assert_array_equal(result.betas, ladder_linear(SMALL["ladder"]))
     tuning = sampler.tune(jax.random.split(key, 3)[0], y)
     np.testing.assert_array_equal(tuning.step_size, result.tuning.step_size)
-    state = init_sweep(sampler, key, y, tuning=tuning)
+    state = sampler.init_sweep(key, y, tuning=tuning)
     state = sampler.sweep_fn(y)(state, SMALL["ladder"])
-    by_hand = finish_sweep(sampler, state, y)
+    by_hand = sampler.finish_sweep(state, y)
     for name in ("ti_sums", "ais_log_weights", "delta_mean", "num_gradients"):
         np.testing.assert_array_equal(getattr(result, name), getattr(by_hand, name))
     assert float(result.log_Z) == float(by_hand.log_Z)

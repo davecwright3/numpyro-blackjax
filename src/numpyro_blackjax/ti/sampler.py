@@ -28,7 +28,7 @@ from numpyro_blackjax.model import ModelCall, compile_model, compile_path
 from numpyro_blackjax.results import TIResult, Tuning
 from numpyro_blackjax.ti.chunks import finish, start
 from numpyro_blackjax.ti.ladders import check_ladder, ladder_linear, neyman_ladder
-from numpyro_blackjax.ti.sweep import advance
+from numpyro_blackjax.ti.sweep import SweepState, advance
 
 __all__ = ["ThermodynamicIntegration"]
 
@@ -139,7 +139,7 @@ class ThermodynamicIntegration:
         With an integer ``ladder``, run a linear first round and return a
         second round on a Neyman ladder of ``ladder`` rungs (default True).
         With ``adapt=False``, ``run`` is one sweep on ``ladder_linear(ladder)``.
-        Ignored for an array ladder. :func:`run_rounds` and the chunk API
+        Ignored for an array ladder. :meth:`run_rounds` and the chunk API
         always sweep the sampler's ladder as given.
     first_rungs
         Rungs of the linear first round (default 250, at least 2), clipped to
@@ -365,7 +365,7 @@ class ThermodynamicIntegration:
     def sweep_fn(self, *model_args, **model_kwargs) -> Callable:
         """Compile the model and return ``step(state, num_steps) -> SweepState``.
 
-        ``step`` advances a sweep from :func:`~numpyro_blackjax.init_sweep` by up
+        ``step`` advances a sweep from :meth:`init_sweep` by up
         to ``num_steps`` steps and stops at the last rung. It is jitted once:
         ``num_steps`` is traced, so chunks of any size reuse one program, and
         splitting a sweep into chunks gives the result of one ``run``, bit for
@@ -423,27 +423,136 @@ class ThermodynamicIntegration:
         tune_key, first_key, second_key = jax.random.split(rng_key, 3)
         if tuning is None:
             tuning = self.tune(tune_key, *model_args, init=init, **model_kwargs)
-        if self.adapt:
-            n = self.betas.shape[0]
-            first = self._with_ladder(ladder_linear(min(self.first_rungs, n))).run(
-                first_key, *model_args, tuning=tuning, **model_kwargs
-            )
-            num_groups = min(NEYMAN_GROUPS, first.betas.shape[0])
-            ladder = neyman_ladder(first, n, num_groups=num_groups)
-            second = self._with_ladder(ladder).run(
-                second_key, *model_args, tuning=tuning, **model_kwargs
-            )
-            sweeps = (first.num_gradients - tuning.num_gradients) + (
-                second.num_gradients - tuning.num_gradients
-            )
-            return dataclasses.replace(
-                second,
-                first_round=first,
-                num_gradients=tuning.num_gradients + sweeps,
-            )
-        step = self.sweep_fn(*model_args, **model_kwargs)
-        state = start(self, rng_key, tuning, step.compiled.dim)
-        state = step(state, self.betas.shape[0])
-        return finish(
-            self, state, step.compiled, model_args, model_kwargs, tuning=tuning
+        if not self.adapt:
+            return self._sweep(rng_key, tuning, model_args, model_kwargs)
+        n = self.betas.shape[0]
+        num_groups = min(NEYMAN_GROUPS, min(self.first_rungs, n))
+        first, second = self._rounds(
+            (first_key, second_key),
+            tuning,
+            ladder_linear(min(self.first_rungs, n)),
+            (n,),
+            {"num_groups": num_groups},
+            model_args,
+            model_kwargs,
         )
+        sweeps = (first.num_gradients - tuning.num_gradients) + (
+            second.num_gradients - tuning.num_gradients
+        )
+        return dataclasses.replace(
+            second, first_round=first, num_gradients=tuning.num_gradients + sweeps
+        )
+
+    def run_rounds(
+        self,
+        rng_key: jax.Array,
+        *model_args,
+        rounds: tuple[int, ...] = (10000, 100000),
+        init: Any = None,
+        neyman_kwargs: dict | None = None,
+        **model_kwargs,
+    ) -> list[TIResult]:
+        """Tune once, then run on ladders refined round by round.
+
+        Round 1 runs on the sampler's own ``ladder`` as given (a rung count is
+        linear here: ``adapt`` does not apply). Each later round runs on
+        ``neyman_ladder(previous_result, n, **neyman_kwargs)`` for ``n`` in
+        ``rounds``, with the same :class:`~numpyro_blackjax.results.Tuning` and
+        the sampler's other settings. Rounds are not combined: the last result is
+        the answer, and the earlier ones only shape its ladder.
+
+        Parameters
+        ----------
+        rng_key
+            Split by ``jax.random.split(rng_key, len(rounds) + 2)``: the first key
+            tunes, the others run the rounds in order.
+        *model_args, **model_kwargs
+            Passed to the model.
+        rounds
+            Number of rungs of each round after the first. May be empty.
+        init
+            Passed to :meth:`tune`.
+        neyman_kwargs
+            Keyword arguments of :func:`~numpyro_blackjax.neyman_ladder`, such as
+            ``floor``.
+
+        Returns
+        -------
+        list of TIResult
+            One per round, in order: ``len(rounds) + 1`` results.
+        """
+        keys = jax.random.split(rng_key, len(rounds) + 2)
+        tuning = self.tune(keys[0], *model_args, init=init, **model_kwargs)
+        return self._rounds(
+            keys[1:],
+            tuning,
+            self.betas,
+            rounds,
+            {} if neyman_kwargs is None else neyman_kwargs,
+            model_args,
+            model_kwargs,
+        )
+
+    def init_sweep(
+        self, rng_key: jax.Array, *model_args, tuning: Tuning, **model_kwargs
+    ) -> SweepState:
+        """The state before the first step of a sweep run in chunks.
+
+        The keys come from ``rng_key`` as in :meth:`run`, so the finished sweep
+        equals ``run(rng_key, ..., tuning=tuning)`` with ``adapt=False``. The model
+        is compiled to check ``tuning``; raises ``ValueError`` if it was made for
+        another number of chains or another model.
+        """
+        compiled = self._compile(model_args, model_kwargs)
+        return self._start(rng_key, tuning, compiled.dim)
+
+    def finish_sweep(self, state: SweepState, *model_args, **model_kwargs) -> TIResult:
+        """Record the last draws and compute the estimates of a finished sweep.
+
+        Compiles the model once more, for its last evaluation of :math:`\\Delta`
+        and to map the final positions back to sites. Raises ``ValueError`` if the
+        sweep has steps left, or if :math:`\\Delta` was not finite at any rung
+        (naming the rungs).
+        """
+        compiled = self._compile(model_args, model_kwargs)
+        return finish(state, compiled, ModelCall(self.model, model_args, model_kwargs))
+
+    # ---- sweeps -----------------------------------------------------------------
+
+    def _start(self, rng_key, tuning, dim) -> SweepState:
+        return start(
+            self.betas, self.num_chains, self.store_trace, rng_key, tuning, dim
+        )
+
+    def _sweep(self, rng_key, tuning, model_args, model_kwargs) -> TIResult:
+        """One sweep on ``self.betas``, as the chunk API runs it."""
+        step = self.sweep_fn(*model_args, **model_kwargs)
+        state = step(
+            self._start(rng_key, tuning, step.compiled.dim), self.betas.shape[0]
+        )
+        model_call = ModelCall(self.model, model_args, model_kwargs)
+        return finish(state, step.compiled, model_call, tuning=tuning)
+
+    def _rounds(
+        self,
+        keys,
+        tuning,
+        first_ladder,
+        rounds,
+        neyman_kwargs,
+        model_args,
+        model_kwargs,
+    ) -> list[TIResult]:
+        """Sweep ``first_ladder``, then a Neyman ladder of each size in ``rounds``
+        placed from the previous result; one key per sweep, one tuning for all."""
+        results = [
+            self._with_ladder(first_ladder)._sweep(
+                keys[0], tuning, model_args, model_kwargs
+            )
+        ]
+        for key, num_rungs in zip(keys[1:], rounds, strict=True):
+            ladder = neyman_ladder(results[-1], num_rungs, **neyman_kwargs)
+            results.append(
+                self._with_ladder(ladder)._sweep(key, tuning, model_args, model_kwargs)
+            )
+        return results

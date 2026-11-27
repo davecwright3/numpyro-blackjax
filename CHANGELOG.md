@@ -16,11 +16,12 @@ until a release contains the SMC fixes merged after 1.7.1.
   The `ti` error comes from the spread over chains, and it is NaN with one chain per
   direction.
 - `neyman_ladder` places rungs by the spread of the TI integrand (Malnati et al.
-  Sec. 3.4), and `run_rounds` refines the ladder over rounds with one tuning.
+  Sec. 3.4), and `ThermodynamicIntegration.run_rounds` refines the ladder over rounds
+  with one tuning.
 - `ThermodynamicIntegration` with a number of rungs adapts its ladder by default: a
   linear round of `first_rungs` (250) rungs, then a Neyman round of the requested size
   (`result.first_round` keeps the first). `adapt=False` gives one linear sweep.
-- `init_sweep`, `ThermodynamicIntegration.sweep_fn` and `finish_sweep` run a TI sweep
+- `ThermodynamicIntegration.init_sweep`, `sweep_fn` and `finish_sweep` run a TI sweep
   in chunks; the `SweepState` between chunks can be pickled to resume it.
 - Removed `LAPS`, `MEADS` and `PersistentSMC`, which did not beat `ChEES` or
   `TemperedSMC` on the benchmarks. The git tag `archive/laps-meads-persistent` has

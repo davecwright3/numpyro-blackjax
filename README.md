@@ -253,9 +253,9 @@ integrand is not finite at a rung.
 To place rungs where they help, refine the ladder over rounds (Malnati et al. Sec. 3.4):
 
 ```python
-from numpyro_blackjax import neyman_ladder, run_rounds
+from numpyro_blackjax import neyman_ladder
 
-results = run_rounds(ti, jax.random.key(0), y, rounds=(10000, 100000))
+results = ti.run_rounds(jax.random.key(0), y, rounds=(10000, 100000))
 results[-1].log_Z  # the last round is the answer
 ladder = neyman_ladder(results[0], 10000)  # the same step, for your own loop
 ```
@@ -270,13 +270,11 @@ adaptive default), and `rounds` gives the sizes of the later rounds. Rounds shar
 A long sweep can run in chunks and resume after an interruption:
 
 ```python
-from numpyro_blackjax import finish_sweep, init_sweep
-
 step = ti.sweep_fn(y)  # compiles once; holds the model arguments
-state = init_sweep(ti, key, y, tuning=tuning)
+state = ti.init_sweep(key, y, tuning=tuning)
 while int(state.step) < len(ti.betas):
     state = step(state, 10_000)  # pickle `state` between chunks
-result = finish_sweep(ti, state, y)  # ti.run(key, y, tuning=tuning) with adapt=False
+result = ti.finish_sweep(state, y)  # ti.run(key, y, tuning=tuning) with adapt=False
 ```
 
 The chunk API sweeps `ti.betas` as given, with no adaptive first round. The state holds

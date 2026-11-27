@@ -18,11 +18,8 @@ from test_tempered_gaussian import analytic, data, gaussian_model
 from numpyro_blackjax import (
     SweepState,
     ThermodynamicIntegration,
-    finish_sweep,
-    init_sweep,
     ladder_linear,
     neyman_ladder,
-    run_rounds,
 )
 from numpyro_blackjax.results import TIResult
 
@@ -173,7 +170,7 @@ def test_run_rounds(monkeypatch):
 
     monkeypatch.setattr(ThermodynamicIntegration, "tune", counting_tune)
     rounds = (40, 60)
-    results = run_rounds(sampler, jax.random.key(0), y, rounds=rounds)
+    results = sampler.run_rounds(jax.random.key(0), y, rounds=rounds)
     assert len(calls) == 1
     # round 1 runs on the sampler's own ladder; rounds sizes the later ones
     assert [r.betas.shape[0] for r in results] == [20, 40, 60]
@@ -184,6 +181,19 @@ def test_run_rounds(monkeypatch):
         )
         assert result.tuning is results[0].tuning
     assert all(np.isfinite(float(r.log_Z)) for r in results)
+
+
+@pytest.mark.parametrize("name", ["init_sweep", "finish_sweep", "run_rounds"])
+def test_module_functions_removed(name):
+    # The chunk and rounds API are methods of the sampler only.
+    import numpyro_blackjax
+    import numpyro_blackjax.ti
+
+    assert callable(getattr(ThermodynamicIntegration, name))
+    for module in (numpyro_blackjax, numpyro_blackjax.ti):
+        assert not hasattr(module, name)
+        with pytest.raises(ImportError):
+            exec(f"from {module.__name__} import {name}")
 
 
 # ---- 5 ----------------------------------------------------------------------
@@ -229,25 +239,25 @@ def test_chunks_identical():
 
     step = sampler.sweep_fn(y)
     for chunk in (1, 7, num_rungs):
-        state = init_sweep(sampler, key, y, tuning=tuning)
+        state = sampler.init_sweep(key, y, tuning=tuning)
         while int(state.step) < num_rungs:
             state = step(state, chunk)
         state = step(state, chunk)  # past the end: no change
         assert int(state.step) == num_rungs
-        results_equal(finish_sweep(sampler, state, y), whole)
+        results_equal(sampler.finish_sweep(state, y), whole)
 
     # a state pickled mid-sweep resumes to the same result, with a new step
-    state = step(init_sweep(sampler, key, y, tuning=tuning), 7)
+    state = step(sampler.init_sweep(key, y, tuning=tuning), 7)
     restored = pickle.loads(pickle.dumps(state))
     assert isinstance(restored, SweepState)
     np.testing.assert_array_equal(restored.betas, sampler.betas)
     np.testing.assert_array_equal(restored.tuning.step_size, tuning.step_size)
     restored = sampler.sweep_fn(y)(restored, num_rungs)
-    results_equal(finish_sweep(sampler, restored, y), whole)
+    results_equal(sampler.finish_sweep(restored, y), whole)
 
-    unfinished = init_sweep(sampler, key, y, tuning=tuning)
+    unfinished = sampler.init_sweep(key, y, tuning=tuning)
     with pytest.raises(ValueError, match="step"):
-        finish_sweep(sampler, unfinished, y)
+        sampler.finish_sweep(unfinished, y)
 
 
 def test_step_compiles_once(monkeypatch):
@@ -274,7 +284,7 @@ def test_step_compiles_once(monkeypatch):
     )
     step = counted.sweep_fn(y)
     assert len(compiles) == 1
-    state = init_sweep(counted, jax.random.key(1), y, tuning=tuning)
+    state = counted.init_sweep(jax.random.key(1), y, tuning=tuning)
     state = step(state, 3)
     traces_after_first = len(traces)
     for num_steps in (1, 5, 2, 9):
