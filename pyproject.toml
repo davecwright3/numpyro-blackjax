@@ -71,7 +71,11 @@ gpu = ["examples", "gpu"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not benchmark'"
+markers = [
+    "slow: correctness tier (minutes); deselect with -m 'not slow' for the fast tier",
+    "benchmark: benchmark tier; runs only with -m benchmark",
+]
 
 [tool.ruff]
 line-length = 88

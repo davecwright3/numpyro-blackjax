@@ -78,6 +78,7 @@ draws.
 | The same, when gradients dominate the cost | `AdjustedMCLMC` |
 | The evidence, a Bayes factor, or a posterior with several modes | `TemperedSMC` |
 | A second evidence estimate by a different method | `NestedSampling` |
+| An evidence or Bayes factor from a dense ladder, with forward and backward sweeps | `ThermodynamicIntegration` |
 | A heavy likelihood on a CPU | NumPyro NUTS with parallel chains |
 
 ## ChEES
@@ -204,10 +205,39 @@ Every prior must be proper. On the two-mode benchmarks the log Z scatter between
 0.05 to 0.40, against 0.03 to 0.05 for `TemperedSMC` with the global move
 (`benchmarks/results/nested_sampling.txt`). Use it as an independent check.
 
+## ThermodynamicIntegration
+
+```python
+from numpyro_blackjax import ThermodynamicIntegration, ladder_power
+
+ti = ThermodynamicIntegration(model, num_chains=64, ladder=2000)
+result = ti.run(jax.random.key(0), y)
+result.log_Z, result.log_Z_err  # the TI estimate
+result.estimates  # {"ti", "ais", "bar"}: (value, error, method)
+result.gap  # downward minus upward TI; many errors wide means too few rungs
+```
+
+The method follows Malnati, Kralj & Olum (arXiv 2610.24354). `ladder` is a number of
+evenly spaced rungs or an array from `ladder_linear`, `ladder_power` or `ladder_sigmoid`.
+Pilot ChEES warmups at a few fixed $\beta$ (`tune`) set the HMC step size, diagonal
+metric and trajectory length, and the settings are interpolated between pilots. Half the
+chains then go up the ladder and half come down, with one HMC transition per rung. The
+result reports thermodynamic integration (`ti`), annealed importance sampling (`ais`) and
+Bennett's acceptance ratio (`bar`) from the same sweep. With fewer than 8 chains per
+direction, the `ti` error comes from each chain's trace along the ladder (`"batches"`);
+otherwise it comes from the scatter between chains.
+With one chain per direction that error does not capture lag bias and can be too small;
+check `gap`, and use more rungs or chains if it is many errors wide.
+
+`run(key, ..., tuning=ti.tune(key0, ...))` reuses a tuning, which is a NamedTuple of
+arrays that can be pickled. For a Bayes factor, pass `reference=` and `init=` draws from
+the reference posterior, as for `TemperedSMC`. `run` raises `ValueError` if the
+integrand is not finite at a rung.
+
 ## ArviZ
 
-Every result converts to an ArviZ `DataTree` through `arviz.from_numpyro`, with every
-keyword it takes:
+Every result except `TIResult`, which holds no posterior draws, converts to an ArviZ
+`DataTree` through `arviz.from_numpyro`, with every keyword it takes:
 
 ```python
 import arviz as az

@@ -347,12 +347,16 @@ def compile_model(
     )
 
 
+def sanitise_floor(dtype) -> jax.Array:
+    """The finite value that replaces a non-finite log likelihood of ``dtype``."""
+    return -1e-6 * jnp.finfo(dtype).max
+
+
 def _sanitise(value: jax.Array) -> jax.Array:
     """Replace NaN and +-inf by a large finite negative number."""
     if not jnp.issubdtype(value.dtype, jnp.floating):
         value = value.astype(jnp.result_type(float))
-    floor = -1e-6 * jnp.finfo(value.dtype).max
-    return jnp.where(jnp.isfinite(value), value, floor)
+    return jnp.where(jnp.isfinite(value), value, sanitise_floor(value.dtype))
 
 
 def compile_path(

@@ -12,8 +12,16 @@ from numpyro_blackjax.results import (
     MCMCResult,
     TemperedSMCHistory,
     TemperedSMCResult,
+    TIResult,
+    Tuning,
 )
 from numpyro_blackjax.smc import TemperedSMC
+from numpyro_blackjax.ti import (
+    ThermodynamicIntegration,
+    ladder_linear,
+    ladder_power,
+    ladder_sigmoid,
+)
 
 __all__ = [
     "AdjustedMCLMC",
@@ -23,10 +31,16 @@ __all__ = [
     "MCMCResult",
     "NestedSampling",
     "NestedSamplingResult",
+    "TIResult",
     "TemperedSMC",
     "TemperedSMCHistory",
     "TemperedSMCResult",
+    "ThermodynamicIntegration",
+    "Tuning",
     "compile_model",
     "gmm_move",
     "hmc_mutation",
+    "ladder_linear",
+    "ladder_power",
+    "ladder_sigmoid",
 ]

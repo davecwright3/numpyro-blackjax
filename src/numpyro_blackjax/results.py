@@ -13,7 +13,13 @@ from jax.scipy.special import logsumexp
 
 from numpyro_blackjax.model import ModelCall
 
-__all__ = ["MCMCResult", "TemperedSMCHistory", "TemperedSMCResult"]
+__all__ = [
+    "MCMCResult",
+    "TIResult",
+    "TemperedSMCHistory",
+    "TemperedSMCResult",
+    "Tuning",
+]
 
 
 class TemperedSMCHistory(NamedTuple):
@@ -297,3 +303,107 @@ class MCMCResult:
             samples = {k: samples[k] for k in sites}
         print_summary(samples, prob=prob, group_by_chain=True)
         print(f"Number of divergences: {int(self.num_divergent)}")
+
+
+class Tuning(NamedTuple):
+    r"""Pilot tuning of :class:`~numpyro_blackjax.ThermodynamicIntegration`.
+
+    A NamedTuple of arrays, so it can be pickled and passed to another
+    ``run``. Positions are flat, in ``ravel_pytree`` order of the sites.
+
+    Attributes
+    ----------
+    betas
+        The pilot :math:`\beta` values, ``(P,)``, from 0 to 1.
+    step_size, trajectory_length
+        Tuned at each pilot, ``(P,)``.
+    inverse_mass_matrix
+        Diagonal, at each pilot, ``(P, dim)``.
+    positions_beta0, positions_beta1
+        Final states of the pilots at :math:`\beta = 0` and 1,
+        ``(num_chains // 2, dim)``: where the upward and downward sweeps start.
+    num_gradients
+        Gradient evaluations of all pilots, summed over chains.
+    """
+
+    betas: jax.Array
+    step_size: jax.Array
+    inverse_mass_matrix: jax.Array
+    trajectory_length: jax.Array
+    positions_beta0: jax.Array
+    positions_beta1: jax.Array
+    num_gradients: jax.Array
+
+
+@dataclasses.dataclass(frozen=True)
+class TIResult:
+    r"""Output of :meth:`ThermodynamicIntegration.run`.
+
+    Arrays indexed by direction have it first: 0 is upward (from
+    :math:`\beta = 0`) and 1 is downward. Values of :math:`\Delta`, the
+    log likelihood (or difference of log joints on a model switch), are of the
+    draw left by the transition at each rung.
+
+    Attributes
+    ----------
+    betas
+        The ladder, ``(num_rungs,)``.
+    estimates
+        ``{name: (value, error, method)}`` for ``"ti"``, ``"ais"`` and
+        ``"bar"``. ``method`` names how the error was found: ``"chains"`` or
+        ``"batches"`` for TI, ``"bootstrap"`` for AIS, ``"asymptotic"`` for BAR.
+    log_Z, log_Z_err
+        The ``"ti"`` estimate and its error. With one chain per direction
+        (method ``"batches"``) the error does not capture lag bias and can be
+        too small (0.70 of the actual scatter on a 20-D Gaussian over 16
+        seeds). Check ``gap`` and use more rungs or chains if it is wide.
+    gap
+        ``(value, error, method)``: downward minus upward TI mean. A gap many
+        errors wide means the chains lag behind :math:`\beta`; use more rungs.
+    delta_mean, delta_var
+        Mean and variance (ddof 0) of :math:`\Delta` over each direction's
+        chains, ``(2, num_rungs)``.
+    ti_sums
+        Each chain's trapezoid integral of :math:`\Delta`, ``(2, chains)``.
+    ais_log_weights
+        Each chain's AIS log weight, ``(2, chains)``: an estimate of
+        :math:`\log(Z_1/Z_0)` for upward chains and of
+        :math:`\log(Z_0/Z_1)` for downward ones.
+    acceptance_rate, num_divergent
+        Mean acceptance and number of divergent transitions at each rung,
+        ``(2, num_rungs)``.
+    num_nonfinite
+        Values of :math:`\Delta` that were not finite, per rung,
+        ``(2, num_rungs)``. ``run`` raises if any occur, so this is all zero
+        in a returned result.
+    tuning
+        The :class:`Tuning` used.
+    num_gradients
+        Gradient evaluations of the pilots and the sweep, summed over chains.
+    final_positions
+        Unconstrained positions of every chain after the sweep, keyed by
+        site, with leaves ``(num_chains, ...)``; upward chains first.
+    trace
+        With ``store_trace=True``, ``{"delta", "acceptance"}`` of shape
+        ``(2, chains, num_rungs)``; otherwise None.
+    model_call
+        The model and the arguments ``run`` passed to it.
+    """
+
+    betas: jax.Array
+    estimates: dict
+    log_Z: jax.Array
+    log_Z_err: jax.Array
+    gap: tuple
+    delta_mean: jax.Array
+    delta_var: jax.Array
+    ti_sums: jax.Array
+    ais_log_weights: jax.Array
+    acceptance_rate: jax.Array
+    num_divergent: jax.Array
+    num_nonfinite: jax.Array
+    tuning: Tuning
+    num_gradients: jax.Array
+    final_positions: Any
+    trace: dict | None
+    model_call: ModelCall | None = None

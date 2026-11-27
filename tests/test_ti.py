@@ -1,0 +1,541 @@
+"""Thermodynamic integration (devnotes/specs/2026-11-27-thermodynamic-integration.md).
+
+Tiers: unmarked tests are fast; ``slow`` tests are the correctness tier;
+``benchmark`` tests run only with ``-m benchmark``. Tolerances of "4 errors"
+have a false-failure rate of about 6e-5 each for a calibrated error.
+"""
+
+import os
+import subprocess
+import sys
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import numpyro
+import numpyro.distributions as dist
+import pytest
+from scipy import integrate, stats
+from test_paths import NOISE_REF
+from test_paths import log_evidence as path_log_evidence
+from test_paths import model as path_model
+from test_paths import reference as path_reference
+from test_tempered_gaussian import PRIOR_SD, analytic, data, gaussian_model
+
+from numpyro_blackjax import (
+    ThermodynamicIntegration,
+    ladder_linear,
+    ladder_power,
+    ladder_sigmoid,
+)
+from numpyro_blackjax.model import compile_model
+from numpyro_blackjax.results import Tuning
+from numpyro_blackjax.ti import estimators, sweep
+from numpyro_blackjax.ti.sampler import pilot_start
+
+
+def conjugate_posterior(y, beta, noise=1.0):
+    """Mean and variance of mu under prior x likelihood^beta (gaussian_model)."""
+    n = y.shape[0]
+    precision = 1.0 / PRIOR_SD**2 + beta * n / noise**2
+    return beta * y.sum(0) / noise**2 / precision, 1.0 / precision
+
+
+def within(estimate, truth, k=4.0):
+    value, error, _ = estimate
+    assert np.isfinite(float(error)) and float(error) > 0
+    assert abs(float(value) - truth) < k * float(error), (float(value), truth, error)
+
+
+# ---- 1 ----------------------------------------------------------------------
+
+
+def test_ladders():
+    np.testing.assert_allclose(ladder_linear(5), np.linspace(0, 1, 5), rtol=1e-12)
+    u = np.linspace(0, 1, 11)
+    np.testing.assert_allclose(
+        ladder_power(11, 0.3), stats.beta(0.3, 1.0).ppf(u), rtol=1e-12, atol=1e-300
+    )
+    for ladder in (ladder_linear(7), ladder_power(50, 0.25), ladder_sigmoid(40)):
+        ladder = np.asarray(ladder)
+        assert ladder[0] == 0.0 and ladder[-1] == 1.0
+        assert np.all(np.diff(ladder) > 0)
+    # the sigmoid ladder is denser at both ends than in the middle
+    gaps = np.diff(np.asarray(ladder_sigmoid(41)))
+    assert gaps[0] < gaps[20] and gaps[-1] < gaps[20]
+
+    bad = (
+        [0.0, 0.5, 0.4, 1.0],
+        [0.1, 1.0],
+        [0.0, 0.5],
+        [0.0, 0.0, 1.0],
+        [[0.0, 1.0]],
+        1,
+    )
+    for ladder in bad:
+        with pytest.raises(ValueError, match="ladder"):
+            ThermodynamicIntegration(gaussian_model, num_chains=2, ladder=ladder)
+
+
+# ---- 2 ----------------------------------------------------------------------
+
+
+def hand_tuning(dim=3):
+    betas = jnp.array([0.0, 0.25, 0.5, 0.75, 1.0])
+    step = jnp.array([0.5, 0.3, 0.2, 0.15, 0.1])
+    imm = jnp.stack(
+        [jnp.linspace(1.0, 3.0, dim) * s for s in (4.0, 2.0, 1.0, 0.5, 0.2)]
+    )
+    length = jnp.array([3.0, 2.0, 1.5, 1.0, 1.2])
+    zeros = jnp.zeros((1, dim))
+    return Tuning(betas, step, imm, length, zeros, zeros, jnp.zeros(()))
+
+
+def test_interpolation():
+    tuning = hand_tuning()
+    for p, beta in enumerate(tuning.betas):
+        step, imm, length = sweep.interpolate_settings(tuning, beta)
+        np.testing.assert_allclose(step, tuning.step_size[p], rtol=1e-12)
+        np.testing.assert_allclose(imm, tuning.inverse_mass_matrix[p], rtol=1e-12)
+        np.testing.assert_allclose(length, tuning.trajectory_length[p], rtol=1e-12)
+    for p in range(len(tuning.betas) - 1):
+        for frac in (0.1, 0.5, 0.9):
+            beta = tuning.betas[p] + frac * (tuning.betas[p + 1] - tuning.betas[p])
+            got = sweep.interpolate_settings(tuning, beta)
+            pilots = (
+                tuning.step_size,
+                tuning.inverse_mass_matrix,
+                tuning.trajectory_length,
+            )
+            for value, pilot in zip(got, pilots, strict=True):
+                lo = jnp.minimum(pilot[p], pilot[p + 1])
+                hi = jnp.maximum(pilot[p], pilot[p + 1])
+                assert bool(jnp.all((value >= lo) & (value <= hi)))
+
+
+# ---- 3 ----------------------------------------------------------------------
+
+
+def test_estimators():
+    # TI: E[Delta] linear in beta, so the trapezoid rule is exact on any ladder
+    betas = jnp.asarray(ladder_power(101, 0.4))
+    a = jnp.array([1.3, -2.0, 0.7])
+    b = jnp.array([4.0, 0.5, -3.0])
+    delta = a[:, None] + b[:, None] * betas[None, :]
+    sums = estimators.ti_sums(betas, delta)
+    np.testing.assert_allclose(sums, a + b / 2, rtol=1e-12)
+    value, _, method = estimators.ti_estimate(sums, sums + 1.0, "chains")
+    np.testing.assert_allclose(value, jnp.mean(a + b / 2) + 0.5, rtol=1e-12)
+    assert method == "chains"
+
+    # BAR: Gaussian work obeying Crooks' theorem, log(Z1/Z0) = 1.7
+    log_ratio, sd, n = 1.7, 1.5, 10_000
+
+    def draws(key):
+        kf, kr = jax.random.split(key)
+        forward = log_ratio - sd**2 / 2 + sd * jax.random.normal(kf, (n,))
+        reverse = -log_ratio - sd**2 / 2 + sd * jax.random.normal(kr, (n,))
+        return forward, reverse
+
+    forward, reverse = draws(jax.random.key(0))
+    within(estimators.bar_estimate(forward, reverse), log_ratio)
+    # the asymptotic error matches the scatter over replicates (200 of them:
+    # the sd of a sample sd is about 5%, so [0.8, 1.25] is a 4-sigma band)
+    values, errors = jax.vmap(lambda k: estimators.bar_estimate(*draws(k))[:2])(
+        jax.random.split(jax.random.key(1), 200)
+    )
+    ratio = float(jnp.std(values, ddof=1) / jnp.mean(errors))
+    assert 0.8 < ratio < 1.25, ratio
+
+    # one chain per direction: no error estimate rather than a zero one
+    one = jnp.array([0.3])
+    assert np.isnan(float(estimators.bar_estimate(one, -one)[1]))
+    assert np.isnan(float(estimators.ais_estimate(one, jax.random.key(0))[1]))
+
+
+def test_batches_error_on_autocorrelated_noise():
+    # One chain per direction: trend plus AR(1) noise with phi = 0.8, whose
+    # integrated autocorrelation time is (1 + phi) / (1 - phi) = 9. The spread
+    # of the TI sum over 400 replicate sequences is the truth; the batches
+    # error must match it within 15% (the sd of a 400-sample sd is 3.5%).
+    n, phi, sd = 20_000, 0.8, 2.0
+    betas = jnp.linspace(0.0, 1.0, n)
+
+    def noise(key):
+        e = jax.random.normal(key, (n,)) * sd * jnp.sqrt(1 - phi**2)
+        _, x = jax.lax.scan(lambda c, e: (phi * c + e, phi * c + e), 0.0, e)
+        return x
+
+    keys = jax.random.split(jax.random.key(2), 400)
+    trend = 3.0 * jnp.sin(3.0 * betas)
+    sequences = trend + jax.vmap(noise)(keys)
+    spread = float(jnp.std(estimators.ti_sums(betas, sequences), ddof=1))
+    errors = [
+        float(estimators.batches_error(betas, sequences[i : i + 1], num_groups=10))
+        for i in range(20)
+    ]
+    assert 0.85 < np.mean(errors) / spread < 1.15, (np.mean(errors), spread)
+
+
+# ---- 4 ----------------------------------------------------------------------
+
+
+@pytest.mark.slow
+def test_kernel_invariance():
+    # 10-D Gaussian pi_beta at beta = 0.5, chains started from exact draws.
+    # Settings deliberately off: imm twice the variance, a long trajectory.
+    y = data(10)
+    beta = 0.5
+    mean, var = conjugate_posterior(y, beta)
+    compiled = compile_model(gaussian_model, (y,))
+    num_chains, num_rungs = 4096, 30
+    m = num_chains // 2
+    x0 = mean + jnp.sqrt(var) * jax.random.normal(jax.random.key(0), (num_chains, 10))
+    pilots = jnp.array([0.0, 1.0])
+    tuning = Tuning(
+        betas=pilots,
+        step_size=jnp.full(2, 0.4 * jnp.sqrt(var)),
+        inverse_mass_matrix=jnp.full((2, 10), 2.0 * var),
+        trajectory_length=jnp.full(2, 3.0 * jnp.sqrt(var)),
+        positions_beta0=x0[:m],
+        positions_beta1=x0[m:],
+        num_gradients=jnp.zeros(()),
+    )
+    state = sweep.run_sweep(
+        compiled, jnp.full(num_rungs, beta), tuning, jax.random.key(1)
+    )
+    x = state.position
+    assert float(jnp.mean(state.acceptance)) > 0.5
+    mcse_mean = jnp.sqrt(var / num_chains)
+    mcse_var = var * jnp.sqrt(2.0 / num_chains)
+    assert bool(jnp.all(jnp.abs(x.mean(0) - mean) < 4 * mcse_mean))
+    assert bool(jnp.all(jnp.abs(x.var(0) - var) < 4 * mcse_var))
+
+
+# ---- 5, 5b, 9, 10 -------------------------------------------------------------
+
+CASE5_DIM = 20
+
+
+def case5(**kwargs):
+    y = data(CASE5_DIM)
+    _, _, log_Z = analytic(y)
+    sampler = ThermodynamicIntegration(gaussian_model, **kwargs)
+    return sampler, y, float(log_Z)
+
+
+@pytest.mark.slow
+def test_log_evidence_gaussian():
+    sampler, y, log_Z = case5(num_chains=64, ladder=2000)
+    result = sampler.run(jax.random.key(0), y)
+    for name in ("ti", "ais", "bar"):
+        within(result.estimates[name], log_Z)
+    assert result.estimates["ti"][2] == "chains"
+    assert float(result.log_Z) == float(result.estimates["ti"][0])
+    assert result.delta_mean.shape == (2, 2000)
+    assert result.ti_sums.shape == (2, 32)
+    assert result.trace is None
+
+
+@pytest.mark.slow
+def test_single_chain_batches():
+    sampler, y, log_Z = case5(num_chains=2, ladder=20_000)
+    result = sampler.run(jax.random.key(0), y)
+    assert result.estimates["ti"][2] == "batches"
+    within(result.estimates["ti"], log_Z)
+
+
+@pytest.mark.slow
+def test_lag_brackets():
+    sampler, y, log_Z = case5(num_chains=64, ladder=30)
+    result = sampler.run(jax.random.key(0), y)
+    up, down = (float(s) for s in result.ti_sums.mean(1))
+    assert up < log_Z < down, (up, log_Z, down)
+    gap, gap_error, _ = result.gap
+    assert float(gap) > 4 * float(gap_error)
+
+
+@pytest.mark.benchmark
+def test_error_calibration():
+    sampler, y, log_Z = case5(num_chains=64, ladder=500)
+    z = []
+    for seed in range(32):
+        value, error, _ = sampler.run(jax.random.key(seed), y).estimates["ti"]
+        z.append((float(value) - log_Z) / float(error))
+    print(f"sd of z over 32 seeds: {np.std(z, ddof=1):.3f}; mean z {np.mean(z):.3f}")
+    assert 0.7 <= np.std(z, ddof=1) <= 1.4, z
+
+
+# ---- 6, 7 ----------------------------------------------------------------------
+
+
+@pytest.mark.slow
+def test_bayes_factor_same_sites():
+    y = data(5)
+    log_bf = path_log_evidence(y, 1.0) - path_log_evidence(y, NOISE_REF)
+    # exact draws of the reference posterior (unconstrained = constrained here)
+    mean, var = conjugate_posterior(y, 1.0, noise=NOISE_REF)
+    init = {"mu": mean + jnp.sqrt(var) * jax.random.normal(jax.random.key(5), (32, 5))}
+    sampler = ThermodynamicIntegration(
+        path_model, path_reference, num_chains=64, ladder=2000
+    )
+    result = sampler.run(jax.random.key(0), y, init=init)
+    for name in ("ti", "ais", "bar"):
+        within(result.estimates[name], log_bf)
+
+
+def union_model(y, x):
+    mu = numpyro.sample("mu", dist.Normal(0.0, 2.0))
+    s = numpyro.sample("s", dist.Normal(0.0, 1.0))
+    numpyro.sample("y", dist.Normal(mu + s * x, 1.0), obs=y)
+
+
+def union_reference(y, x):
+    mu = numpyro.sample("mu", dist.Normal(0.0, 2.0))
+    numpyro.sample("y", dist.Normal(mu, 1.0), obs=y)
+
+
+@pytest.mark.slow
+def test_bayes_factor_union():
+    n = 30
+    x = jnp.linspace(-1.0, 1.0, n)
+    y = 0.3 + 0.8 * x + jax.random.normal(jax.random.key(0), (n,))
+
+    def log_marginal(cov):
+        return float(dist.MultivariateNormal(jnp.zeros(n), cov).log_prob(y))
+
+    base = jnp.eye(n) + 4.0 * jnp.ones((n, n))
+    log_bf = log_marginal(base + jnp.outer(x, x)) - log_marginal(base)
+    # reference posterior draws of mu only; s is drawn from the model's prior
+    precision = 1.0 / 4.0 + n
+    mean = y.sum() / precision
+    init = {
+        "mu": mean + jax.random.normal(jax.random.key(1), (32,)) / jnp.sqrt(precision)
+    }
+    sampler = ThermodynamicIntegration(
+        union_model, union_reference, num_chains=64, ladder=2000
+    )
+    result = sampler.run(jax.random.key(2), y, x, init=init)
+    for name in ("ti", "ais", "bar"):
+        within(result.estimates[name], log_bf)
+
+
+# ---- 8 ---------------------------------------------------------------------------
+
+TOY_X, TOY_Y, TOY_N, TOY_NOISE = 204.90012, 1186.06538, 100, 1.0
+
+
+def toy_model_a():
+    s1 = numpyro.sample("s1", dist.Uniform(0.0, 100.0))
+    numpyro.sample("s2", dist.Uniform(0.0, 100.0))  # prior only: same sites as B
+    v = TOY_NOISE**2 + s1
+    numpyro.factor("lik", -TOY_N * jnp.log(2 * jnp.pi * v) - 0.5 * (TOY_X + TOY_Y) / v)
+
+
+def toy_model_b():
+    s1 = numpyro.sample("s1", dist.Uniform(0.0, 100.0))
+    s2 = numpyro.sample("s2", dist.Uniform(0.0, 100.0))
+    a = TOY_NOISE**2 + s1 + s2
+    b = TOY_NOISE**2 + s1 + 10 * s2
+    numpyro.factor(
+        "lik",
+        -TOY_N / 2 * jnp.log((2 * jnp.pi) ** 2 * a * b) - 0.5 * (TOY_X / a + TOY_Y / b),
+    )
+
+
+def toy_log_bf():
+    """ln(Z_B / Z_A) by quadrature (Malnati et al. eqs. 34 and 38)."""
+    n2, c = TOY_NOISE**2, -300.0
+
+    def log_a(s1):
+        v = n2 + s1
+        return -TOY_N * np.log(2 * np.pi * v) - 0.5 * (TOY_X + TOY_Y) / v
+
+    def log_b(s1, s2):
+        a, b = n2 + s1 + s2, n2 + s1 + 10 * s2
+        return -TOY_N / 2 * np.log((2 * np.pi) ** 2 * a * b) - 0.5 * (
+            TOY_X / a + TOY_Y / b
+        )
+
+    z_a = integrate.quad(lambda s: np.exp(log_a(s) - c), 0, 100, limit=500)[0] / 100
+    z_b = (
+        integrate.dblquad(
+            lambda s2, s1: np.exp(log_b(s1, s2) - c),
+            0,
+            100,
+            0,
+            100,
+            epsabs=0,
+            epsrel=1e-10,
+        )[0]
+        / 1e4
+    )
+    return np.log(z_b) - np.log(z_a)
+
+
+@pytest.mark.slow
+def test_paper_toy_model():
+    # The paper gives no noise width; with n = 1 the quadrature truth is 27.3804.
+    log_bf = toy_log_bf()
+    assert abs(log_bf - 27.3804) < 1e-3
+    init = compile_model(toy_model_a).sample_prior(jax.random.key(0), 32)
+    sampler = ThermodynamicIntegration(
+        toy_model_b, toy_model_a, num_chains=64, ladder=5000
+    )
+    result = sampler.run(jax.random.key(1), init=init)
+    within(result.estimates["ti"], log_bf)
+
+
+# ---- 11, 11b, 12, 13, 14 ------------------------------------------------------------
+
+SMALL = dict(num_chains=4, ladder=20, pilot_num_warmup=60)
+
+
+def test_determinism_and_reuse(monkeypatch):
+    y = data(2)
+    sampler = ThermodynamicIntegration(gaussian_model, **SMALL)
+    first = sampler.run(jax.random.key(0), y)
+    second = sampler.run(jax.random.key(0), y)
+    for a, b in (
+        (first.ti_sums, second.ti_sums),
+        (first.ais_log_weights, second.ais_log_weights),
+        (first.delta_mean, second.delta_mean),
+        (first.tuning.step_size, second.tuning.step_size),
+    ):
+        np.testing.assert_array_equal(a, b)
+    assert float(first.log_Z) == float(second.log_Z)
+
+    calls = []
+    original = ThermodynamicIntegration.tune
+
+    def counting_tune(self, *args, **kwargs):
+        calls.append(1)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ThermodynamicIntegration, "tune", counting_tune)
+    reused = sampler.run(jax.random.key(0), y, tuning=first.tuning)
+    assert not calls
+    assert reused.tuning is first.tuning
+    np.testing.assert_array_equal(reused.ti_sums, first.ti_sums)
+    sampler.run(jax.random.key(0), y)
+    assert len(calls) == 1
+
+
+def test_chain_batches_match():
+    # advancing chains in sequential batches computes the same transitions
+    y = data(2)
+    tuning = ThermodynamicIntegration(gaussian_model, **SMALL).tune(
+        jax.random.key(0), y
+    )
+    results = [
+        ThermodynamicIntegration(gaussian_model, chain_batch_size=b, **SMALL).run(
+            jax.random.key(1), y, tuning=tuning
+        )
+        for b in (None, 2)
+    ]
+    np.testing.assert_allclose(results[0].ti_sums, results[1].ti_sums, rtol=1e-10)
+    np.testing.assert_allclose(
+        results[0].final_positions["mu"], results[1].final_positions["mu"], rtol=1e-10
+    )
+
+
+def test_pilot_excludes_stuck_chains():
+    # The second warmup phase starts from the median step size and mean metric
+    # of the chains outlier_chains does not flag; a chain stuck far below the
+    # others (log density -1e6, a step size 1e-8 and a metric 1e6) must not
+    # change them at all (rtol 1e-12).
+    healthy_steps = jnp.array([0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1])
+    healthy_imms = jnp.linspace(1.0, 2.0, 14).reshape(7, 2)
+    logdensity = jnp.concatenate([-jnp.linspace(10.0, 12.0, 7), jnp.array([-1e6])])
+    step, imm, flagged = pilot_start(
+        logdensity,
+        jnp.concatenate([healthy_steps, jnp.array([1e-8])]),
+        jnp.concatenate([healthy_imms, jnp.full((1, 2), 1e6)]),
+    )
+    assert int(flagged) == 1
+    np.testing.assert_allclose(step, jnp.median(healthy_steps), rtol=1e-12)
+    np.testing.assert_allclose(imm, healthy_imms.mean(0), rtol=1e-12)
+
+
+def scale_model(y):
+    s = numpyro.sample("s", dist.HalfNormal(1.0))
+    numpyro.sample("y", dist.Normal(0.0, s), obs=y)
+
+
+def test_pilot_warns_about_stuck_chains():
+    # one chain started at 1e3 prior sds in log(s): its log density is not
+    # finite, so it never moves and is flagged
+    y = 0.7 * jax.random.normal(jax.random.key(3), (20,))
+    start = 0.5 * jax.random.normal(jax.random.key(4), (4,)) - 0.3
+    sampler = ThermodynamicIntegration(scale_model, **SMALL | {"num_chains": 8})
+    with pytest.warns(UserWarning, match="far below the others"):
+        tuning = sampler.tune(jax.random.key(0), y, init={"s": start.at[0].set(1e3)})
+    assert bool(jnp.all(jnp.isfinite(tuning.step_size)))
+
+
+def test_num_chains_validation():
+    for num_chains in (0, 1, 3):
+        with pytest.raises(ValueError, match="even"):
+            ThermodynamicIntegration(gaussian_model, num_chains=num_chains, ladder=10)
+
+
+class NoSampleNormal(dist.Normal):
+    def sample(self, key, sample_shape=()):
+        raise AssertionError("sample was called")
+
+
+def no_sample_model(y):
+    mu = numpyro.sample("mu", NoSampleNormal(0.0, PRIOR_SD).expand([2]).to_event(1))
+    numpyro.sample("y", dist.Normal(mu, 1.0).to_event(1), obs=y)
+
+
+def test_init_without_sample():
+    y = data(2)
+    init = {"mu": jax.random.normal(jax.random.key(0), (8, 2))}
+    sampler = ThermodynamicIntegration(no_sample_model, **SMALL)
+    result = sampler.run(jax.random.key(1), y, init=init)
+    assert np.isfinite(float(result.log_Z))
+
+
+_FLOAT32_SCRIPT = """
+import jax, jax.numpy as jnp
+import numpyro, numpyro.distributions as dist
+from numpyro_blackjax import ThermodynamicIntegration
+
+def model(y):
+    mu = numpyro.sample("mu", dist.Normal(0.0, 3.0).expand([2]).to_event(1))
+    numpyro.sample("y", dist.Normal(mu, 1.0).to_event(1), obs=y)
+
+y = 1.0 + jax.random.normal(jax.random.key(0), (20, 2))
+r = ThermodynamicIntegration(model, num_chains=4, ladder=20, pilot_num_warmup=60).run(
+    jax.random.key(1), y
+)
+arrays = [r.betas, r.log_Z, r.log_Z_err, r.delta_mean, r.delta_var, r.ti_sums,
+          r.ais_log_weights, r.gap[0], r.gap[1], r.tuning.step_size,
+          r.final_positions["mu"]] + [e[0] for e in r.estimates.values()] + [
+          e[1] for e in r.estimates.values()]
+print(sorted({str(a.dtype) for a in arrays}))
+"""
+
+
+def test_float32():
+    env = dict(os.environ, JAX_PLATFORMS="cpu", JAX_ENABLE_X64="0")
+    out = subprocess.run(
+        [sys.executable, "-c", _FLOAT32_SCRIPT],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == 0, out.stderr[-3000:]
+    assert out.stdout.strip().splitlines()[-1] == "['float32']"
+
+
+def half_line(y):
+    x = numpyro.sample("x", dist.Normal(0.0, 1.0))
+    numpyro.factor("lik", jnp.where(x > 0, -0.5 * x**2, -jnp.inf))
+
+
+def test_nonfinite_delta():
+    sampler = ThermodynamicIntegration(half_line, **SMALL)
+    with pytest.raises(ValueError, match=r"rungs? \[0"):
+        sampler.run(jax.random.key(0), None)

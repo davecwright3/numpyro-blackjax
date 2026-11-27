@@ -10,6 +10,9 @@ until a release contains the SMC fixes merged after 1.7.1.
   Gaussian-mixture global move, and reference paths for Bayes factors between two models.
 - `IndependenceProposal`: your own proposal mixed into the global move.
 - `NestedSampling`, a wrapper of Blackjax's nested slice sampler.
+- `ThermodynamicIntegration`: log evidences and log Bayes factors from forward and
+  backward HMC sweeps over a dense, fixed ladder (Malnati et al.), with TI, AIS and BAR
+  estimates from the same run, and `ladder_linear`, `ladder_power` and `ladder_sigmoid`.
 - Removed `LAPS`, `MEADS` and `PersistentSMC`, which did not beat `ChEES` or
   `TemperedSMC` on the benchmarks. The git tag `archive/laps-meads-persistent` has
   their code.
