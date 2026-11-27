@@ -13,6 +13,8 @@ until a release contains the SMC fixes merged after 1.7.1.
 - `ThermodynamicIntegration`: log evidences and log Bayes factors from forward and
   backward HMC sweeps over a dense, fixed ladder (Malnati et al.), with TI, AIS and BAR
   estimates from the same run, and `ladder_linear`, `ladder_power` and `ladder_sigmoid`.
+  The `ti` error comes from the spread over chains, and it is NaN with one chain per
+  direction.
 - `neyman_ladder` places rungs by the spread of the TI integrand (Malnati et al.
   Sec. 3.4), and `run_rounds` refines the ladder over rounds with one tuning.
 - `ThermodynamicIntegration` with a number of rungs adapts its ladder by default: a

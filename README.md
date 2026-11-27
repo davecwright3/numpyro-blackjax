@@ -228,11 +228,14 @@ Pilot ChEES warmups at a few fixed $\beta$ (`tune`) set the HMC step size, diago
 metric and trajectory length, and the settings are interpolated between pilots. Half the
 chains then go up the ladder and half come down, with one HMC transition per rung. The
 result reports thermodynamic integration (`ti`), annealed importance sampling (`ais`) and
-Bennett's acceptance ratio (`bar`) from the same sweep. With fewer than 8 chains per
-direction, the `ti` error comes from each chain's trace along the ladder (`"batches"`);
-otherwise it comes from the scatter between chains.
-With one chain per direction that error does not capture lag bias and can be too small;
-check `gap`, and use more rungs or chains if it is many errors wide.
+Bennett's acceptance ratio (`bar`) from the same sweep. The `ti` error comes from the
+spread of the per-chain integrals. It is NaN with one chain per direction
+(`num_chains=2`), and with few chains it rests on few degrees of freedom, so use at least
+16 chains (8 per direction) for an error bar. It does not include lag bias: check `gap`,
+and use more rungs if it is many errors wide. The paper ran one chain per direction and
+estimated the error from groups of rungs along the ladder. On the 20-D Gaussian and the
+paper's toy model, that error ranged from 4x too large to 3.5x too small, so this
+package does not offer it.
 
 Compare `bar` with `log_Z`. On the 20-D Gaussian of `tests/test_ti.py`, with 64 chains
 and 16 seeds per setting (`benchmarks/results/2026-11-27_ti-lag`), BAR's bias was

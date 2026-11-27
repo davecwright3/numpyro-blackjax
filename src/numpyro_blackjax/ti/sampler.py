@@ -31,11 +31,8 @@ from numpyro_blackjax.ti.sweep import advance
 
 __all__ = ["ThermodynamicIntegration"]
 
-TI_ERRORS = ("auto", "chains", "batches")
 # neyman_ladder's default number of groups, used for the adaptive second round.
 NEYMAN_GROUPS = 10
-# With fewer chains per direction, ti_error="auto" uses "batches".
-MIN_CHAINS_FOR_CHAINS_ERROR = 8
 
 # The pilots are ChEES warmups with ChEES's defaults, read from its signature
 # so that they stay one source of truth.
@@ -98,6 +95,18 @@ class ThermodynamicIntegration:
        downward minus upward TI. A gap many errors wide means the chains lag
        behind :math:`\beta` ("thermic lag"); use more rungs.
 
+    The ``ti`` error comes from the spread of the per-chain integrals: half
+    the root sum of the two directions' variances of the mean over chains. It
+    measures the scatter of the estimate, not lag bias; check ``gap`` for
+    that. With one chain per direction it is NaN (and so is the ``gap``
+    error). With m chains per direction the error rests on m - 1 degrees of
+    freedom per direction, so it is itself uncertain for small m; use at
+    least 16 chains (8 per direction) for an error bar. This departs from the
+    paper (Sec. 5.1-5.2), which ran one chain per direction and estimated the
+    error from groups of consecutive rungs along the ladder. On a 20-D
+    Gaussian and the paper's toy model, that error ranged from 4x too large
+    to 3.5x too small, depending on the target and the ladder.
+
     By default, a ladder given as a number of rungs ``n`` is adaptive
     (Malnati et al. Sec. 3.4): :meth:`run` sweeps a linear ladder of
     ``first_rungs`` rungs, places ``n`` rungs with
@@ -122,7 +131,8 @@ class ThermodynamicIntegration:
         from the reference posterior.
     num_chains
         All chains, even and at least 2: half go up and half go down. One per
-        direction is the paper's setup.
+        direction is the paper's setup, but then the ``ti`` error is NaN; at
+        least 16 is recommended.
     ladder
         A number of rungs, or an array such as :func:`ladder_linear`,
         :func:`ladder_power` or :func:`ladder_sigmoid` give: strictly
@@ -139,27 +149,6 @@ class ThermodynamicIntegration:
         the number of rungs in ``ladder``.
     reference_args, reference_kwargs
         Arguments for the reference model; they default to the model's.
-    ti_error
-        How the ``ti`` error is found:
-
-        - ``"chains"``: from the scatter of the per-chain integrals; needs
-          several chains per direction.
-        - ``"batches"``: from each direction's trace along the ladder (after
-          the paper's Sec. 5; see
-          :func:`~numpyro_blackjax.ti.estimators.batches_error`).
-          It keeps :math:`\Delta` of every chain at every rung. The
-          ``num_groups`` groups must be much longer than the autocorrelation
-          time along the ladder.
-
-          With one chain per direction it does not capture lag bias: the
-          chains trail behind :math:`\beta`, and the upward and downward lags
-          need not cancel. On a 20-D Gaussian with 20000 rungs, over 16 seeds,
-          the error was 0.70 of the actual scatter. Check ``result.gap``; if
-          it is many errors wide, use more rungs or more chains.
-        - ``"auto"`` (default): ``"chains"`` with at least 8 chains per
-          direction, otherwise ``"batches"``.
-    num_groups
-        Groups of consecutive rungs for ``"batches"``; 10, as in the paper.
     store_trace
         Keep :math:`\Delta` and the acceptance of every chain at every rung in
         ``result.trace``.
@@ -180,7 +169,7 @@ class ThermodynamicIntegration:
     Raises
     ------
     ValueError
-        For a ``num_chains``, ``ladder``, ``ti_error`` or ``pilot_betas``
+        For a ``num_chains``, ``ladder``, ``first_rungs`` or ``pilot_betas``
         outside those described.
     """
 
@@ -193,8 +182,6 @@ class ThermodynamicIntegration:
         ladder: Any,
         reference_args: tuple | None = None,
         reference_kwargs: dict | None = None,
-        ti_error: str = "auto",
-        num_groups: int = 10,
         store_trace: bool = False,
         adapt: bool = True,
         first_rungs: int = 250,
@@ -209,8 +196,6 @@ class ThermodynamicIntegration:
                 "num_chains must be even and at least 2 (half go up the ladder, "
                 f"half go down); got {num_chains!r}."
             )
-        if ti_error not in TI_ERRORS:
-            raise ValueError(f"ti_error must be one of {TI_ERRORS}; got {ti_error!r}.")
         self.betas = check_ladder(ladder)
         if np.ndim(pilot_betas) == 0:
             if int(pilot_betas) != pilot_betas or pilot_betas < 2:
@@ -218,26 +203,17 @@ class ThermodynamicIntegration:
             self.pilot_betas = jnp.linspace(0.0, 1.0, int(pilot_betas))
         else:
             self.pilot_betas = check_ladder(pilot_betas)
-        if not 1 <= num_groups <= self.betas.shape[0]:
-            raise ValueError("num_groups must be between 1 and the number of rungs.")
         if int(first_rungs) != first_rungs or first_rungs < 2:
             raise ValueError(
                 f"first_rungs must be an integer >= 2; got {first_rungs!r}."
             )
         self.adapt = bool(adapt) and np.ndim(ladder) == 0
         self.first_rungs = int(first_rungs)
-        if self.adapt and num_groups > min(self.first_rungs, self.betas.shape[0]):
-            raise ValueError(
-                "num_groups must be at most the rungs of the first round "
-                f"(first_rungs = {self.first_rungs}, clipped to the ladder)."
-            )
         self.model = model
         self.reference = reference
         self.reference_args = reference_args
         self.reference_kwargs = reference_kwargs
         self.num_chains = int(num_chains)
-        self.ti_error = ti_error
-        self.num_groups = num_groups
         self.store_trace = store_trace
         self.chain_batch_size = chain_batch_size
         self.pilot_num_warmup = pilot_num_warmup
@@ -263,15 +239,7 @@ class ThermodynamicIntegration:
         other = copy.copy(self)
         other.betas = check_ladder(ladder)
         other.adapt = False
-        if not 1 <= self.num_groups <= other.betas.shape[0]:
-            raise ValueError("num_groups must be between 1 and the number of rungs.")
         return other
-
-    def _error_method(self) -> str:
-        if self.ti_error != "auto":
-            return self.ti_error
-        per_direction = self.num_chains // 2
-        return "chains" if per_direction >= MIN_CHAINS_FOR_CHAINS_ERROR else "batches"
 
     def _pilot(self, compiled):
         """A jitted ChEES warmup at a traced beta, as ChEES runs it."""

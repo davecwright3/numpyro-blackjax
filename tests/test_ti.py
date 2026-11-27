@@ -128,7 +128,7 @@ def test_estimators():
     delta = a[:, None] + b[:, None] * betas[None, :]
     sums = estimators.ti_sums(betas, delta)
     np.testing.assert_allclose(sums, a + b / 2, rtol=1e-12)
-    value, _, method = estimators.ti_estimate(sums, sums + 1.0, "chains")
+    value, _, method = estimators.ti_estimate(sums, sums + 1.0)
     np.testing.assert_allclose(value, jnp.mean(a + b / 2) + 0.5, rtol=1e-12)
     assert method == "chains"
 
@@ -155,30 +155,6 @@ def test_estimators():
     one = jnp.array([0.3])
     assert np.isnan(float(estimators.bar_estimate(one, -one)[1]))
     assert np.isnan(float(estimators.ais_estimate(one, jax.random.key(0))[1]))
-
-
-def test_batches_error_on_autocorrelated_noise():
-    # One chain per direction: trend plus AR(1) noise with phi = 0.8, whose
-    # integrated autocorrelation time is (1 + phi) / (1 - phi) = 9. The spread
-    # of the TI sum over 400 replicate sequences is the truth; the batches
-    # error must match it within 15% (the sd of a 400-sample sd is 3.5%).
-    n, phi, sd = 20_000, 0.8, 2.0
-    betas = jnp.linspace(0.0, 1.0, n)
-
-    def noise(key):
-        e = jax.random.normal(key, (n,)) * sd * jnp.sqrt(1 - phi**2)
-        _, x = jax.lax.scan(lambda c, e: (phi * c + e, phi * c + e), 0.0, e)
-        return x
-
-    keys = jax.random.split(jax.random.key(2), 400)
-    trend = 3.0 * jnp.sin(3.0 * betas)
-    sequences = trend + jax.vmap(noise)(keys)
-    spread = float(jnp.std(estimators.ti_sums(betas, sequences), ddof=1))
-    errors = [
-        float(estimators.batches_error(betas, sequences[i : i + 1], num_groups=10))
-        for i in range(20)
-    ]
-    assert 0.85 < np.mean(errors) / spread < 1.15, (np.mean(errors), spread)
 
 
 # ---- 4 ----------------------------------------------------------------------
@@ -241,17 +217,36 @@ def test_log_evidence_gaussian():
     assert result.trace is None
 
 
-@pytest.mark.slow
-@pytest.mark.xfail(
-    reason="Under the adaptive default the batches error looks too small with one "
-    "chain per direction (z = -5.1 at seed 0); under investigation.",
-    strict=False,
-)
-def test_single_chain_batches():
-    sampler, y, log_Z = case5(num_chains=2, ladder=20_000)
+def test_one_chain_per_direction():
+    # 1, 4: one chain per direction gives the estimate with a NaN error, and
+    # no trace unless asked for
+    sampler, y, _ = case5(num_chains=2, ladder=200, pilot_num_warmup=60)
     result = sampler.run(jax.random.key(0), y)
-    assert result.estimates["ti"][2] == "batches"
-    within(result.estimates["ti"], log_Z)
+    value, error, method = result.estimates["ti"]
+    assert np.isfinite(float(value)) and np.isnan(float(error))
+    assert method == "chains"
+    assert np.isnan(float(result.log_Z_err)) and np.isnan(float(result.gap[1]))
+    assert result.trace is None
+
+
+def test_ti_error_formula():
+    # 2: two chains per direction: half the root sum of the variances of the
+    # mean (ddof 1)
+    result = ThermodynamicIntegration(gaussian_model, **SMALL).run(
+        jax.random.key(0), data(2)
+    )
+    up, down = np.asarray(result.ti_sums)
+    expected = 0.5 * np.sqrt(np.var(up, ddof=1) / 2 + np.var(down, ddof=1) / 2)
+    _, error, method = result.estimates["ti"]
+    np.testing.assert_allclose(float(error), expected, rtol=1e-12)
+    assert method == "chains"
+
+
+def test_removed_error_options():
+    # 3
+    for option in (dict(ti_error="chains"), dict(num_groups=10)):
+        with pytest.raises(TypeError):
+            ThermodynamicIntegration(gaussian_model, **SMALL, **option)
 
 
 @pytest.mark.slow
@@ -273,6 +268,23 @@ def test_error_calibration():
         z.append((float(value) - log_Z) / float(error))
     print(f"sd of z over 32 seeds: {np.std(z, ddof=1):.3f}; mean z {np.mean(z):.3f}")
     assert 0.7 <= np.std(z, ddof=1) <= 1.4, z
+
+
+@pytest.mark.benchmark
+def test_error_calibration_adaptive():
+    # 5 (devnotes/specs/2026-11-27-ti-one-error.md): the adaptive default,
+    # 8 chains per direction, re-tuned per seed. Lower bound 0.6: the matching
+    # run measured a ratio of 0.73 [0.50, 0.95] (an error slightly too large).
+    sampler, y, log_Z = case5(num_chains=16, ladder=20_000)
+    z = []
+    for seed in range(32):
+        value, error, _ = sampler.run(jax.random.key(seed), y).estimates["ti"]
+        z.append((float(value) - log_Z) / float(error))
+    print(
+        f"adaptive: sd of z over 32 seeds {np.std(z, ddof=1):.3f}; mean z "
+        f"{np.mean(z):.3f}"
+    )
+    assert 0.6 <= np.std(z, ddof=1) <= 1.4, z
 
 
 # ---- 6, 7 ----------------------------------------------------------------------

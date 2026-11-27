@@ -8,14 +8,11 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
-import numpy as np
 from jax.scipy.special import logsumexp
 
 __all__ = [
     "ais_estimate",
     "bar_estimate",
-    "batches_error",
-    "integrated_autocorrelation_time",
     "ti_estimate",
     "ti_sums",
     "trapezoid_weights",
@@ -37,75 +34,18 @@ def ti_sums(betas: jax.Array, delta: jax.Array) -> jax.Array:
     return delta @ trapezoid_weights(betas)
 
 
-def ti_estimate(sums_up, sums_down, method: str, *, errors=None):
+def ti_estimate(sums_up, sums_down):
     """Mean of the upward and downward per-chain TI means, with its error.
 
-    With ``method="chains"`` the error is half the root sum of the two
-    variances of the mean over chains. Otherwise ``errors`` gives the error of
-    each direction's mean (for example from :func:`batches_error`), and they
-    combine the same way. Returns ``(value, error, method)``.
+    The error is half the root sum of the two directions' variances of the
+    mean over chains (ddof 1). With one chain per direction it is NaN.
+    Returns ``(value, error, "chains")``.
     """
     value = 0.5 * (jnp.mean(sums_up) + jnp.mean(sums_down))
-    if method == "chains":
-        errors = tuple(
-            jnp.std(s, ddof=1) / jnp.sqrt(s.shape[0]) for s in (sums_up, sums_down)
-        )
-    up, down = errors
-    return value, 0.5 * jnp.sqrt(up**2 + down**2), method
-
-
-def integrated_autocorrelation_time(x: np.ndarray) -> float:
-    """Integrated autocorrelation time of the rows of ``x`` along the last axis.
-
-    The autocovariance is averaged over rows (chains) and summed with Geyer's
-    initial positive sequence. Returns at least 1.
-    """
-    x = np.atleast_2d(np.asarray(x, dtype=float))
-    n = x.shape[-1]
-    x = x - x.mean(axis=-1, keepdims=True)
-    size = 1 << int(np.ceil(np.log2(2 * n)))
-    spectrum = np.fft.rfft(x, size, axis=-1)
-    acov = np.fft.irfft(spectrum * np.conj(spectrum), size, axis=-1)[..., :n]
-    acov = acov.mean(axis=0) / n
-    if acov[0] <= 0:
-        return 1.0
-    rho = acov / acov[0]
-    pairs = rho[: 2 * (n // 2)].reshape(-1, 2).sum(axis=1)
-    positive = np.argmax(pairs <= 0) if np.any(pairs <= 0) else pairs.size
-    pairs = np.minimum.accumulate(pairs[:positive])  # initial monotone sequence
-    return max(1.0, -1.0 + 2.0 * float(pairs.sum()))
-
-
-def batches_error(betas, delta, num_groups: int = 10):
-    r"""Error of one direction's mean TI sum from its trace along the ladder.
-
-    The rungs are split into ``num_groups`` runs of consecutive rungs. In group
-    :math:`g`, a straight line in :math:`\beta` fitted to all chains' values
-    is removed. :math:`\sigma_g^2` is the variance of the residuals and
-    :math:`\tau_g` their integrated autocorrelation time along the ladder.
-    Then :math:`\mathrm{err}^2 = \sum_j w_j^2 \sigma_{g(j)}^2 \tau_{g(j)} / m`,
-    with :math:`w_j` the trapezoid weights and :math:`m` the number of chains.
-    Each group must be much longer than the autocorrelation time.
-
-    ``delta`` has shape ``(num_chains, num_rungs)``.
-    """
-    dtype = jnp.asarray(delta).dtype
-    b = np.asarray(betas, dtype=float)
-    d = np.asarray(delta, dtype=float)
-    w2 = np.asarray(trapezoid_weights(jnp.asarray(b)), dtype=float) ** 2
-    variance = 0.0
-    for idx in np.array_split(np.arange(b.size), num_groups):
-        x = d[:, idx]
-        design = np.stack([np.ones(idx.size), b[idx]], axis=1)
-        coef, *_ = np.linalg.lstsq(
-            np.tile(design, (x.shape[0], 1)), x.reshape(-1), rcond=None
-        )
-        residuals = x - design @ coef
-        dof = max(residuals.size - 2, 1)
-        sigma2 = float(np.sum(residuals**2)) / dof
-        tau = integrated_autocorrelation_time(residuals)
-        variance += float(np.sum(w2[idx])) * sigma2 * tau
-    return jnp.asarray(np.sqrt(variance / d.shape[0]), dtype)
+    if sums_up.shape[0] < 2 or sums_down.shape[0] < 2:
+        return value, jnp.full((), jnp.nan, value.dtype), "chains"
+    up, down = (jnp.std(s, ddof=1) / jnp.sqrt(s.shape[0]) for s in (sums_up, sums_down))
+    return value, 0.5 * jnp.sqrt(up**2 + down**2), "chains"
 
 
 def ais_estimate(log_weights, rng_key, num_resamples: int = BOOTSTRAP_RESAMPLES):

@@ -52,8 +52,9 @@ def start(sampler, rng_key, tuning, dim) -> SweepState:
                 f"needs ({m}, {dim})."
             )
     _, sweep_key, bootstrap_key = jax.random.split(rng_key, 3)
-    keep_trace = sampler.store_trace or sampler._error_method() == "batches"
-    return new_state(sampler.betas, tuning, sweep_key, keep_trace, bootstrap_key)
+    return new_state(
+        sampler.betas, tuning, sweep_key, sampler.store_trace, bootstrap_key
+    )
 
 
 def finish_sweep(sampler, state: SweepState, *model_args, **model_kwargs) -> TIResult:
@@ -92,17 +93,10 @@ def finish(sampler, state, compiled, model_args, model_kwargs, tuning=None) -> T
         )
     tuning = state.tuning if tuning is None else tuning
     m = state.position.shape[0] // 2
-    method = sampler._error_method()
     sums = state.ti_sum.reshape(2, m)
     log_weights = state.log_weight.reshape(2, m)
-    errors = None
-    if method == "batches":
-        errors = tuple(
-            estimators.batches_error(betas, state.trace_delta[d], sampler.num_groups)
-            for d in range(2)
-        )
-    ti = estimators.ti_estimate(sums[0], sums[1], method, errors=errors)
-    gap = (jnp.mean(sums[1]) - jnp.mean(sums[0]), 2.0 * ti[1], method)
+    ti = estimators.ti_estimate(sums[0], sums[1])
+    gap = (jnp.mean(sums[1]) - jnp.mean(sums[0]), 2.0 * ti[1], ti[2])
     estimates = {
         "ti": ti,
         "ais": estimators.ais_estimate(log_weights[0], state.bootstrap_key),
