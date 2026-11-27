@@ -40,7 +40,6 @@ __all__ = [
     "interpolate_settings",
     "new_state",
     "record_last",
-    "run_sweep",
 ]
 
 UP, DOWN = 0, 1
@@ -283,33 +282,3 @@ def record_last(compiled: CompiledModel, state: SweepState) -> SweepState:
         state, delta, last, _weights(betas), sanitise_floor(state.position.dtype)
     )
     return state._replace(num_gradients=state.num_gradients + state.position.shape[0])
-
-
-def run_sweep(
-    compiled: CompiledModel,
-    betas: jax.Array,
-    tuning: Tuning,
-    rng_key: jax.Array,
-    *,
-    keep_trace: bool = False,
-    jitter_amount: float = 1.0,
-    max_leapfrog_steps: int = 1000,
-    chain_batch_size: int | None = None,
-) -> SweepState:
-    """The whole sweep, compiled once. ``betas`` is not checked here, so a test
-    can hold every rung at one beta."""
-
-    @jax.jit
-    def run(betas, tuning, rng_key):
-        state = new_state(betas, tuning, rng_key, keep_trace)
-        state = advance(
-            compiled,
-            state,
-            betas.shape[0],
-            jitter_amount=jitter_amount,
-            max_leapfrog_steps=max_leapfrog_steps,
-            chain_batch_size=chain_batch_size,
-        )
-        return record_last(compiled, state)
-
-    return run(betas, tuning, rng_key)

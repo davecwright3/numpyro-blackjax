@@ -14,7 +14,6 @@ __all__ = [
     "ais_estimate",
     "bar_estimate",
     "ti_estimate",
-    "ti_sums",
     "trapezoid_weights",
 ]
 
@@ -27,11 +26,6 @@ def trapezoid_weights(betas: jax.Array) -> jax.Array:
     gaps = jnp.diff(betas)
     zero = jnp.zeros((1,), betas.dtype)
     return 0.5 * (jnp.concatenate([gaps, zero]) + jnp.concatenate([zero, gaps]))
-
-
-def ti_sums(betas: jax.Array, delta: jax.Array) -> jax.Array:
-    """Per-chain trapezoid integral of ``delta`` (leading axes are chains)."""
-    return delta @ trapezoid_weights(betas)
 
 
 def ti_estimate(sums_up, sums_down):

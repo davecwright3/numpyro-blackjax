@@ -36,6 +36,36 @@ from numpyro_blackjax.ti import estimators, sweep
 from numpyro_blackjax.ti.sampler import pilot_start
 
 
+def run_sweep(
+    compiled,
+    betas: jax.Array,
+    tuning: Tuning,
+    rng_key: jax.Array,
+    *,
+    keep_trace: bool = False,
+    jitter_amount: float = 1.0,
+    max_leapfrog_steps: int = 1000,
+    chain_batch_size: int | None = None,
+) -> sweep.SweepState:
+    """The whole sweep, compiled once. ``betas`` is not checked here, so a test
+    can hold every rung at one beta."""
+
+    @jax.jit
+    def run(betas, tuning, rng_key):
+        state = sweep.new_state(betas, tuning, rng_key, keep_trace)
+        state = sweep.advance(
+            compiled,
+            state,
+            betas.shape[0],
+            jitter_amount=jitter_amount,
+            max_leapfrog_steps=max_leapfrog_steps,
+            chain_batch_size=chain_batch_size,
+        )
+        return sweep.record_last(compiled, state)
+
+    return run(betas, tuning, rng_key)
+
+
 def conjugate_posterior(y, beta, noise=1.0):
     """Mean and variance of mu under prior x likelihood^beta (gaussian_model)."""
     n = y.shape[0]
@@ -124,7 +154,7 @@ def test_estimators():
     a = jnp.array([1.3, -2.0, 0.7])
     b = jnp.array([4.0, 0.5, -3.0])
     delta = a[:, None] + b[:, None] * betas[None, :]
-    sums = estimators.ti_sums(betas, delta)
+    sums = delta @ estimators.trapezoid_weights(betas)
     np.testing.assert_allclose(sums, a + b / 2, rtol=1e-12)
     value, _, method = estimators.ti_estimate(sums, sums + 1.0)
     np.testing.assert_allclose(value, jnp.mean(a + b / 2) + 0.5, rtol=1e-12)
@@ -179,9 +209,7 @@ def test_kernel_invariance():
         positions_beta1=x0[m:],
         num_gradients=jnp.zeros(()),
     )
-    state = sweep.run_sweep(
-        compiled, jnp.full(num_rungs, beta), tuning, jax.random.key(1)
-    )
+    state = run_sweep(compiled, jnp.full(num_rungs, beta), tuning, jax.random.key(1))
     x = state.position
     assert float(jnp.mean(state.acceptance)) > 0.5
     mcse_mean = jnp.sqrt(var / num_chains)
