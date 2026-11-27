@@ -213,7 +213,7 @@ from numpyro_blackjax import ThermodynamicIntegration, ladder_power
 ti = ThermodynamicIntegration(model, num_chains=64, ladder=2000)
 result = ti.run(jax.random.key(0), y)
 result.log_Z, result.log_Z_err  # the TI estimate
-result.estimates["bar"]  # (value, error, method): Bennett's acceptance ratio
+result.estimates["bar"]  # (value, error): Bennett's acceptance ratio
 result.estimates  # {"ti", "ais", "bar"}
 result.gap  # downward minus upward TI; many errors wide means too few rungs
 ```

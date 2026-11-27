@@ -33,19 +33,19 @@ def ti_estimate(sums_up, sums_down):
 
     The error is half the root sum of the two directions' variances of the
     mean over chains (ddof 1). With one chain per direction it is NaN.
-    Returns ``(value, error, "chains")``.
+    Returns ``(value, error)``.
     """
     value = 0.5 * (jnp.mean(sums_up) + jnp.mean(sums_down))
     if sums_up.shape[0] < 2 or sums_down.shape[0] < 2:
-        return value, jnp.full((), jnp.nan, value.dtype), "chains"
+        return value, jnp.full((), jnp.nan, value.dtype)
     up, down = (jnp.std(s, ddof=1) / jnp.sqrt(s.shape[0]) for s in (sums_up, sums_down))
-    return value, 0.5 * jnp.sqrt(up**2 + down**2), "chains"
+    return value, 0.5 * jnp.sqrt(up**2 + down**2)
 
 
 def ais_estimate(log_weights, rng_key, num_resamples: int = BOOTSTRAP_RESAMPLES):
     """Log-mean-exp of the log weights; error by bootstrap over chains.
 
-    With one chain the error is NaN."""
+    With one chain the error is NaN. Returns ``(value, error)``."""
     n = log_weights.shape[0]
 
     def log_mean_exp(w):
@@ -54,7 +54,7 @@ def ais_estimate(log_weights, rng_key, num_resamples: int = BOOTSTRAP_RESAMPLES)
     idx = jax.random.randint(rng_key, (num_resamples, n), 0, n)
     boot = jax.vmap(lambda i: log_mean_exp(log_weights[i]))(idx)
     error = jnp.std(boot, ddof=1) if n > 1 else jnp.full((), jnp.nan, boot.dtype)
-    return log_mean_exp(log_weights), error, "bootstrap"
+    return log_mean_exp(log_weights), error
 
 
 def bar_estimate(forward, reverse):
@@ -67,7 +67,7 @@ def bar_estimate(forward, reverse):
     Fermi function and :math:`M = \log(n_F / n_R)`, by bisection. The error is
     the asymptotic standard deviation of Shirts et al. (2003), as computed by
     pymbar's ``"BAR"`` uncertainty method; NaN with one chain in either
-    direction. Returns ``(value, error, method)``.
+    direction. Returns ``(value, error)``.
     """
     n_f, n_r = forward.shape[0], reverse.shape[0]
     shift = jnp.log(n_f / n_r).astype(forward.dtype)
@@ -98,4 +98,4 @@ def bar_estimate(forward, reverse):
     )
     if min(n_f, n_r) < 2:  # the variance needs two draws in each direction
         variance = jnp.full((), jnp.nan, c.dtype)
-    return c, jnp.sqrt(variance), "asymptotic"
+    return c, jnp.sqrt(variance)

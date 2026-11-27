@@ -74,7 +74,7 @@ def conjugate_posterior(y, beta, noise=1.0):
 
 
 def within(estimate, truth, k=4.0):
-    value, error, _ = estimate
+    value, error = estimate
     assert np.isfinite(float(error)) and float(error) > 0
     assert abs(float(value) - truth) < k * float(error), (float(value), truth, error)
 
@@ -156,9 +156,8 @@ def test_estimators():
     delta = a[:, None] + b[:, None] * betas[None, :]
     sums = delta @ estimators.trapezoid_weights(betas)
     np.testing.assert_allclose(sums, a + b / 2, rtol=1e-12)
-    value, _, method = estimators.ti_estimate(sums, sums + 1.0)
+    value, _ = estimators.ti_estimate(sums, sums + 1.0)
     np.testing.assert_allclose(value, jnp.mean(a + b / 2) + 0.5, rtol=1e-12)
-    assert method == "chains"
 
     # BAR: Gaussian work obeying Crooks' theorem, log(Z1/Z0) = 1.7
     log_ratio, sd, n = 1.7, 1.5, 10_000
@@ -236,7 +235,7 @@ def test_log_evidence_gaussian():
     result = sampler.run(jax.random.key(0), y)
     for name in ("ti", "ais", "bar"):
         within(result.estimates[name], log_Z)
-    assert result.estimates["ti"][2] == "chains"
+    assert all(len(e) == 2 for e in result.estimates.values()) and len(result.gap) == 2
     assert float(result.log_Z) == float(result.estimates["ti"][0])
     assert result.delta_mean.shape == (2, 2000)
     assert result.ti_sums.shape == (2, 32)
@@ -248,9 +247,8 @@ def test_one_chain_per_direction():
     # no trace unless asked for
     sampler, y, _ = case5(num_chains=2, ladder=200, pilot_num_warmup=60)
     result = sampler.run(jax.random.key(0), y)
-    value, error, method = result.estimates["ti"]
+    value, error = result.estimates["ti"]
     assert np.isfinite(float(value)) and np.isnan(float(error))
-    assert method == "chains"
     assert np.isnan(float(result.log_Z_err)) and np.isnan(float(result.gap[1]))
     assert result.trace is None
 
@@ -263,9 +261,8 @@ def test_ti_error_formula():
     )
     up, down = np.asarray(result.ti_sums)
     expected = 0.5 * np.sqrt(np.var(up, ddof=1) / 2 + np.var(down, ddof=1) / 2)
-    _, error, method = result.estimates["ti"]
+    _, error = result.estimates["ti"]
     np.testing.assert_allclose(float(error), expected, rtol=1e-12)
-    assert method == "chains"
 
 
 def test_removed_error_options():
@@ -281,7 +278,7 @@ def test_lag_brackets():
     result = sampler.run(jax.random.key(0), y)
     up, down = (float(s) for s in result.ti_sums.mean(1))
     assert up < log_Z < down, (up, log_Z, down)
-    gap, gap_error, _ = result.gap
+    gap, gap_error = result.gap
     assert float(gap) > 4 * float(gap_error)
 
 
@@ -290,7 +287,7 @@ def test_error_calibration():
     sampler, y, log_Z = case5(num_chains=64, ladder=500, adapt=False)
     z = []
     for seed in range(32):
-        value, error, _ = sampler.run(jax.random.key(seed), y).estimates["ti"]
+        value, error = sampler.run(jax.random.key(seed), y).estimates["ti"]
         z.append((float(value) - log_Z) / float(error))
     print(f"sd of z over 32 seeds: {np.std(z, ddof=1):.3f}; mean z {np.mean(z):.3f}")
     assert 0.7 <= np.std(z, ddof=1) <= 1.4, z
@@ -304,7 +301,7 @@ def test_error_calibration_adaptive():
     sampler, y, log_Z = case5(num_chains=16, ladder=20_000)
     z = []
     for seed in range(32):
-        value, error, _ = sampler.run(jax.random.key(seed), y).estimates["ti"]
+        value, error = sampler.run(jax.random.key(seed), y).estimates["ti"]
         z.append((float(value) - log_Z) / float(error))
     print(
         f"adaptive: sd of z over 32 seeds {np.std(z, ddof=1):.3f}; mean z "

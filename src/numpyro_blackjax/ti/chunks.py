@@ -73,7 +73,7 @@ def finish(
     sums = state.ti_sum.reshape(2, m)
     log_weights = state.log_weight.reshape(2, m)
     ti = estimators.ti_estimate(sums[0], sums[1])
-    gap = (jnp.mean(sums[1]) - jnp.mean(sums[0]), 2.0 * ti[1], ti[2])
+    gap = (jnp.mean(sums[1]) - jnp.mean(sums[0]), 2.0 * ti[1])
     estimates = {
         "ti": ti,
         "ais": estimators.ais_estimate(log_weights[0], state.bootstrap_key),

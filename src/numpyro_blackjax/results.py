@@ -349,17 +349,16 @@ class TIResult:
     betas
         The ladder, ``(num_rungs,)``.
     estimates
-        ``{name: (value, error, method)}`` for ``"ti"``, ``"ais"`` and
-        ``"bar"``. ``method`` names how the error was found: ``"chains"`` (the
-        spread over chains) for TI, ``"bootstrap"`` for AIS, ``"asymptotic"``
-        for BAR.
+        ``{name: (value, error)}`` for ``"ti"``, ``"ais"`` and ``"bar"``. The
+        TI error is the spread over chains, the AIS error a bootstrap over
+        chains, and the BAR error the asymptotic one of Shirts et al. (2003).
     log_Z, log_Z_err
         The ``"ti"`` estimate and its error, from the spread of the
         per-chain integrals. The error is NaN with one chain per direction,
         and it does not include lag bias: check ``gap`` and use more rungs if
         it is many errors wide.
     gap
-        ``(value, error, method)``: downward minus upward TI mean. A gap many
+        ``(value, error)``: downward minus upward TI mean. A gap many
         errors wide means the chains lag behind :math:`\beta`; use more rungs.
     delta_mean, delta_var
         Mean and variance (ddof 0) of :math:`\Delta` over each direction's
