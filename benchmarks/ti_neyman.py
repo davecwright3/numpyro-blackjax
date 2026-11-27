@@ -6,13 +6,12 @@ Question note: devnotes/experiments/2026-11-27-ti-neyman.md (private notes).
 Targets: --target gaussian (default) or toy (the paper's model switch). Seeding as in
 benchmarks/ti_lag.py: the same tuning key per seed, so the
 linear rows match that run's scale-1 rows. For each seed: tune once; for each
-first-round size, a linear round; from it, Neyman ladders ("groups" and "smoothed") of
+first-round size, a linear round; from it, a Neyman ladder of
 each second-round size; plus a linear ladder of each second-round size as baseline.
 Prints one JSON object per (seed, first, method, second).
 """
 
 import argparse
-import itertools
 import json
 import pathlib
 import sys
@@ -93,7 +92,6 @@ def main():
     p.add_argument("--target", default="gaussian", choices=["gaussian", "toy"])
     p.add_argument("--first", type=int, nargs="+", default=[250, 1000])
     p.add_argument("--second", type=int, nargs="+", default=[250, 1000, 4000])
-    p.add_argument("--methods", nargs="+", default=["groups", "smoothed"])
     p.add_argument("--seeds", type=int, default=16)
     p.add_argument("--first-seed", type=int, default=0)
     p.add_argument("--num-chains", type=int, default=64)
@@ -114,11 +112,11 @@ def main():
             print(json.dumps(row | {"wall_s": time.perf_counter() - t0}), flush=True)
         for n1 in args.first:
             first = sampler(ladder_linear(n1)).run(run_key, *model_args, tuning=tuning)
-            for method, n2 in itertools.product(args.methods, args.second):
-                ladder = neyman_ladder(first, n2, method=method)
+            for n2 in args.second:
+                ladder = neyman_ladder(first, n2)
                 t0 = time.perf_counter()
                 r = sampler(ladder).run(second_key, *model_args, tuning=tuning)
-                row = {"seed": seed, "first": n1, "method": method, "rungs": n2}
+                row = {"seed": seed, "first": n1, "method": "groups", "rungs": n2}
                 row |= record(r, tuning, args.num_chains)
                 row["first_round_grads_per_chain"] = (
                     float(first.num_gradients - tuning.num_gradients) / args.num_chains

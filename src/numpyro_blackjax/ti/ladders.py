@@ -86,11 +86,7 @@ def check_ladder(ladder) -> jnp.ndarray:
     return jnp.asarray(betas)
 
 
-NEYMAN_METHODS = ("groups", "smoothed")
 FLOOR_ITERATIONS = 200
-# "smoothed" estimates the spread at a rung across chains, so it needs this many
-# chains in total.
-MIN_CHAINS_SMOOTHED = 4
 
 
 def _pooled_sd(mean, var, axis):
@@ -130,9 +126,7 @@ def neyman_ladder(
     result,
     num_rungs: int,
     *,
-    method: str = "groups",
     num_groups: int = 10,
-    window: int | None = None,
     floor: float = 0.1,
 ) -> jnp.ndarray:
     r"""A ladder whose rung density follows the spread of :math:`\Delta`.
@@ -144,6 +138,14 @@ def neyman_ladder(
     :class:`~numpyro_blackjax.results.TIResult` (its ``betas``, ``delta_mean``
     and ``delta_var``); nothing is sampled.
 
+    As in the paper (Sec. 3.4), the old rungs are split into ``num_groups`` runs
+    of consecutive rungs with equal numbers of rungs. :math:`\sigma` of a run is
+    the spread of all its :math:`\Delta` values, pooling rungs, chains and both
+    directions, so it includes the change of the mean across the run. The
+    density is constant over each run's range of :math:`\beta`, from its first
+    rung to the next run's first rung. Works with any number of chains, one per
+    direction included.
+
     Parameters
     ----------
     result
@@ -151,27 +153,9 @@ def neyman_ladder(
     num_rungs
         Rungs of the new ladder, which starts at 0, ends at 1 and is strictly
         increasing.
-    method
-        - ``"groups"`` (default, the paper's Sec. 3.4): split the old rungs
-          into ``num_groups`` runs of consecutive rungs with equal numbers of
-          rungs. :math:`\sigma` of a run is the spread of all its
-          :math:`\Delta` values, pooling rungs, chains and both directions,
-          so it includes the change of the mean across the run, as in the
-          paper. The density is constant over each run's range of
-          :math:`\beta`, from its first rung to the next run's first rung.
-          Works with any number of chains, one per direction included.
-        - ``"smoothed"`` (experimental; not in the paper): :math:`\sigma` at
-          each rung is the spread of :math:`\Delta` over the chains of both
-          directions, smoothed by a moving average of ``window`` rungs (default
-          ``len(betas) // 100``, at least 1). It follows :math:`\sigma(\beta)`
-          more closely than 10 groups, but it estimates the spread across
-          chains rather than along the ladder, so it needs at least 4 chains in
-          total; with fewer it raises ``ValueError``.
     num_groups
-        Runs of rungs for ``"groups"``; a number above the old number of rungs
-        gives one run per rung.
-    window
-        Moving-average width in rungs for ``"smoothed"``.
+        Runs of rungs; a number above the old number of rungs gives one run per
+        rung.
     floor
         In ``(0, 1)``. Every part of the ladder keeps at least ``floor`` times
         the mean rung density, so a region where :math:`\Delta` happened not to
@@ -181,38 +165,19 @@ def neyman_ladder(
     Raises
     ------
     ValueError
-        For a ``method`` other than the two above, a ``num_rungs`` below 2, a
-        ``floor`` outside ``(0, 1)``, ``num_groups`` below 1, or
-        ``"smoothed"`` with fewer than 4 chains.
+        For a ``num_rungs`` below 2, a ``floor`` outside ``(0, 1)``, or a
+        ``num_groups`` below 1.
     """
     _check_count(num_rungs)
-    if method not in NEYMAN_METHODS:
-        raise ValueError(f"method must be one of {NEYMAN_METHODS}; got {method!r}.")
     if not 0.0 < floor < 1.0:
         raise ValueError(f"floor must be in (0, 1); got {floor!r}.")
+    if not num_groups >= 1:
+        raise ValueError(f"num_groups must be at least 1; got {num_groups!r}.")
     betas = np.asarray(result.betas, dtype=float)
     mean = np.asarray(result.delta_mean, dtype=float)
     var = np.asarray(result.delta_var, dtype=float)
     n = betas.size
-    if method == "groups":
-        if not num_groups >= 1:
-            raise ValueError(f"num_groups must be at least 1; got {num_groups!r}.")
-        groups = np.array_split(np.arange(n), min(int(num_groups), n))
-        edges = np.array([betas[g[0]] for g in groups] + [1.0])
-        sigma = np.array([_pooled_sd(mean[:, g], var[:, g], axis=None) for g in groups])
-    else:
-        num_chains = 2 * np.shape(result.ti_sums)[1]
-        if num_chains < MIN_CHAINS_SMOOTHED:
-            raise ValueError(
-                f'method="smoothed" estimates the spread across chains and needs at '
-                f"least {MIN_CHAINS_SMOOTHED} chains in total; this run had "
-                f'{num_chains}. Use method="groups".'
-            )
-        width = max(1, n // 100) if window is None else int(window)
-        per_rung = _pooled_sd(mean, var, axis=0)
-        kernel = np.ones(width)
-        sigma = np.convolve(per_rung, kernel, "same") / np.convolve(
-            np.ones(n), kernel, "same"
-        )
-        edges = np.concatenate([[0.0], 0.5 * (betas[1:] + betas[:-1]), [1.0]])
+    groups = np.array_split(np.arange(n), min(int(num_groups), n))
+    edges = np.array([betas[g[0]] for g in groups] + [1.0])
+    sigma = np.array([_pooled_sd(mean[:, g], var[:, g], axis=None) for g in groups])
     return jnp.asarray(_place(edges, sigma, int(num_rungs), floor))

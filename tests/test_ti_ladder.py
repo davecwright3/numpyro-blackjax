@@ -92,32 +92,25 @@ def test_neyman_density():
 # ---- 1b ---------------------------------------------------------------------
 
 
-def test_smoothed():
-    betas = ladder_linear(1000)
-    result = synthetic_result(betas, step_sigma(betas), 4)
-    ladder = neyman_ladder(result, 3001, method="smoothed")
-    check_ladder_shape(ladder, 3001)
-    # away from the step, which the moving window blurs over about 0.01 in beta
-    ratio = density_ratio(ladder, (0.02, 0.18), (0.3, 1.0))
-    assert abs(ratio / 4.0 - 1.0) < 0.1, ratio
-    with pytest.raises(ValueError, match="groups"):
-        neyman_ladder(synthetic_result(betas, 1.0, 1), 100, method="smoothed")
-    with pytest.raises(ValueError, match="method"):
-        neyman_ladder(result, 100, method="other")
+def test_no_method_argument():
+    # "groups" is the only placement; method and window are gone.
+    result = synthetic_result(ladder_linear(100), 1.0, 4)
+    for kwargs in ({"method": "groups"}, {"window": 5}):
+        with pytest.raises(TypeError):
+            neyman_ladder(result, 100, **kwargs)
 
 
 # ---- 2 ----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("method", ["groups", "smoothed"])
-def test_floor(method):
+def test_floor():
     # sigma = 0 on beta < 0.5: that half keeps at least floor x the mean rung
     # density. The floor is met exactly in the limit; 2% slack covers the
     # rounding of rungs to quantiles.
     betas = ladder_linear(1000)
     result = synthetic_result(betas, jnp.where(betas < 0.5, 0.0, 1.0), 4)
     num_rungs, floor = 2001, 0.1
-    ladder = np.asarray(neyman_ladder(result, num_rungs, method=method, floor=floor))
+    ladder = np.asarray(neyman_ladder(result, num_rungs, floor=floor))
     check_ladder_shape(ladder, num_rungs)
     mean_density = num_rungs - 1  # gaps per unit beta
     in_half = np.sum(np.diff(ladder)[ladder[1:] <= 0.45])

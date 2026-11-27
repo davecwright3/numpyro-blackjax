@@ -261,9 +261,8 @@ ladder = neyman_ladder(results[0], 10000)  # the same step, for your own loop
 ```
 
 `neyman_ladder` makes the rung density proportional to the standard deviation of the
-integrand, estimated in 10 groups of rungs as in the paper (`method="groups"`). A floor
-keeps every region at least 0.1 of the mean density. `method="smoothed"` estimates the
-spread at each rung across chains instead; it is experimental and needs 4 chains or more.
+integrand, estimated in 10 groups of rungs as in the paper. A floor keeps every region at
+least 0.1 of the mean density.
 Round 1 runs on the sampler's own ladder (linear for a number of rungs, without the
 adaptive default), and `rounds` gives the sizes of the later rounds. Rounds share one tuning and are not combined.
 
