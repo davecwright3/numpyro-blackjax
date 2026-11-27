@@ -9,6 +9,10 @@ of --rungs rungs; and the adaptive default by hand: a linear round of --first ru
 neyman_ladder(first, --rungs) with its default "groups" method. Prints one JSON object per
 (seed, ladder) with the estimate, each direction's sum and "batches" error. With --out,
 also saves each run's betas and Delta trace as DIR/seed<k>_<ladder>.npz for re-analysis.
+
+With --fixed K, the tuning and the first round (so both ladders) come from seed K once,
+and only the key of the sweep on each ladder changes with the seed: the spread over seeds
+is then the spread that the "batches" error claims to estimate.
 """
 
 import argparse
@@ -58,6 +62,7 @@ def main():
     p.add_argument("--num-chains", type=int, default=2)
     p.add_argument("--num-groups", type=int, default=10)
     p.add_argument("--out", type=pathlib.Path, default=None)
+    p.add_argument("--fixed", type=int, default=None)
     args = p.parse_args()
 
     y = data(DIM)
@@ -76,7 +81,8 @@ def main():
 
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
-    for seed in range(args.first_seed, args.first_seed + args.seeds):
+
+    def setup(seed):
         tune_key, run_key = jax.random.split(jax.random.key(seed))
         tuning = sampler(ladder_linear(args.rungs)).tune(tune_key, y)
         first = sampler(ladder_linear(args.first)).run(
@@ -86,6 +92,13 @@ def main():
             "linear": ladder_linear(args.rungs),
             "neyman": neyman_ladder(first, args.rungs),
         }
+        return tuning, ladders
+
+    if args.fixed is not None:
+        fixed = setup(args.fixed)
+    for seed in range(args.first_seed, args.first_seed + args.seeds):
+        tuning, ladders = fixed if args.fixed is not None else setup(seed)
+        run_key = jax.random.split(jax.random.key(seed))[1]
         for name, ladder in ladders.items():
             t0 = time.perf_counter()
             r = sampler(ladder).run(jax.random.fold_in(run_key, 2), y, tuning=tuning)
