@@ -127,9 +127,10 @@ class NestedSamplingResult:
         resampled once when the adapter is built. Use it as
         ``arviz.from_numpyro(result.to_arviz_adapter(), ...)``.
         """
-        from numpyro_blackjax._arviz import NestedSamplingResultAdapter
+        from numpyro_blackjax._arviz import ResultAdapter
 
-        return NestedSamplingResultAdapter(self, rng_key, num_samples)
+        samples = self.get_samples(rng_key, num_samples, group_by_chain=True)
+        return ResultAdapter(self, samples, ["chain", "draw"])
 
     def print_summary(self) -> None:
         """Print the evidence, the run's size and weighted posterior moments."""

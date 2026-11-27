@@ -140,9 +140,18 @@ class TemperedSMCResult:
             If a selected run reached ``max_steps``, so its particles are not
             posterior draws.
         """
-        from numpyro_blackjax._arviz import TemperedSMCResultAdapter
+        from numpyro_blackjax._arviz import ResultAdapter
 
-        return TemperedSMCResultAdapter(self, run)
+        stopped = np.asarray(self.reached_max_steps)
+        runs = range(self.num_runs) if run is None else [run]
+        stopped_runs = [r for r in runs if stopped[r]]
+        if stopped_runs:
+            raise ValueError(
+                f"Run(s) {stopped_runs} stopped at max_steps before reaching "
+                "lambda = 1, so their particles are not posterior draws. Pass run= "
+                "to export a run that finished, or rerun with a larger max_steps."
+            )
+        return ResultAdapter(self, self.get_samples(run), ["sample"])
 
 
 @dataclasses.dataclass(frozen=True)
@@ -252,9 +261,17 @@ class MCMCResult:
         sample stats are ``acceptance_rate``, ``diverging``, ``n_steps`` and the
         recorded :attr:`extra_fields`.
         """
-        from numpyro_blackjax._arviz import MCMCResultAdapter
+        from numpyro_blackjax._arviz import ResultAdapter
 
-        return MCMCResultAdapter(self)
+        # ArviZ's names; never "num_steps", which ArviZ turns into a NUTS tree depth
+        stats = {
+            "acceptance_rate": self.acceptance_rate,
+            "diverging": self.is_divergent,
+            "n_steps": self.num_integration_steps,
+            **self.extra_fields,
+        }
+        samples = self.get_samples(group_by_chain=True)
+        return ResultAdapter(self, samples, ["chain", "draw"], stats)
 
     def summary(self, sites=None, prob: float = 0.9) -> dict:
         """Return ``numpyro.diagnostics.summary`` of the constrained draws.
