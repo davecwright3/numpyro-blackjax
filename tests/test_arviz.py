@@ -162,3 +162,23 @@ def test_smc_max_steps_raises(run):
         ).run(jax.random.key(9), Y, scale=SCALE)
     with pytest.raises(ValueError, match="max_steps"):
         result.to_arviz_adapter(run)
+
+
+def broad(y, scale=1.0):
+    model(y, scale=2.0 * scale)
+
+
+def test_smc_with_reference_exports_the_target():
+    stage1 = TemperedSMC(broad, num_particles=128).run(
+        jax.random.key(10), Y, scale=SCALE
+    )
+    result = TemperedSMC(model, reference=broad, init=stage1, num_particles=128).run(
+        jax.random.key(11), Y, scale=SCALE
+    )
+    tree = az.from_numpyro(result.to_arviz_adapter(), log_likelihood=True)
+    expected = log_likelihood(
+        model, result.get_samples(), Y, scale=SCALE, batch_ndims=1
+    )["y"]
+    np.testing.assert_array_equal(
+        tree["log_likelihood"]["y"].values, np.asarray(expected)
+    )
