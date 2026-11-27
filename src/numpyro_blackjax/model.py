@@ -79,6 +79,17 @@ class CompiledModel(NamedTuple):
         underlying model is evaluated once. Samplers must use it for the
         tempered target: calling the two functions separately evaluates a
         reference path's reference model twice (XLA does not merge them).
+    split_fn
+        ``(position, sites) -> (prior, likelihood, site_prior)`` from one
+        evaluation of the model. ``likelihood`` is not sanitised, and
+        ``site_prior`` is the log prior, Jacobian terms included, of the named
+        latent ``sites``. ``compile_path`` uses it to add one model's prior
+        terms to the other's density without a second likelihood evaluation.
+    complete_fn
+        ``(rng_key, positions) -> positions``. Draws the latent sites missing
+        from ``positions`` (leaves ``(num_samples, ...)``) from the prior given
+        the sites present. Positions with every site are returned as given.
+        Raises ``ValueError`` if a missing site cannot be sampled directly.
     """
 
     logprior_fn: Callable[[Position], jax.Array]
@@ -92,6 +103,8 @@ class CompiledModel(NamedTuple):
     likelihood_sites: tuple[str, ...]
     logjoint_fn: Callable[[Position], jax.Array]
     tempered_logdensity_fn: Callable[[Position, jax.Array], jax.Array]
+    split_fn: Callable[[Position, tuple[str, ...]], tuple] | None = None
+    complete_fn: Callable[[jax.Array, Position], Position] | None = None
 
 
 def _base_distribution(fn: Any) -> Any:
@@ -182,21 +195,28 @@ def compile_model(
 
     # ---- densities -------------------------------------------------------
 
-    def split_log_probs(position: Position) -> tuple[Any, Any, list, list]:
+    def split_log_probs(
+        position: Position, extra_sites: tuple[str, ...] = ()
+    ) -> tuple[Any, Any, list, list, Any]:
+        extra_names = frozenset(extra_sites) | {
+            jacobian_site_name(k) for k in extra_sites
+        }
         substituted = handlers.substitute(
             model, substitute_fn=partial(unconstrain_reparam, position)
         )
         log_probs, tr = compute_log_probs(substituted, model_args, model_kwargs, {})
-        prior, likelihood = 0.0, 0.0
+        prior, likelihood, extra = 0.0, 0.0, 0.0
         prior_names, likelihood_names = [], []
         for name, log_prob in log_probs.items():
             if _role(tr[name], jacobian_sites) == "prior":
                 prior = prior + log_prob
                 prior_names.append(name)
+                if name in extra_names:
+                    extra = extra + log_prob
             else:
                 likelihood = likelihood + log_prob
                 likelihood_names.append(name)
-        return prior, likelihood, prior_names, likelihood_names
+        return prior, likelihood, prior_names, likelihood_names, extra
 
     def logprior_fn(position: Position) -> jax.Array:
         return jnp.asarray(split_log_probs(position)[0])
@@ -205,21 +225,27 @@ def compile_model(
         return _sanitise(jnp.asarray(split_log_probs(position)[1]))
 
     def logjoint_fn(position: Position) -> jax.Array:
-        prior, likelihood, _, _ = split_log_probs(position)
+        prior, likelihood, *_ = split_log_probs(position)
         return jnp.asarray(prior + likelihood)
 
     def tempered_logdensity_fn(position: Position, tempering_param) -> jax.Array:
-        prior, likelihood, _, _ = split_log_probs(position)
+        prior, likelihood, *_ = split_log_probs(position)
         return jnp.asarray(prior) + tempering_param * _sanitise(jnp.asarray(likelihood))
 
-    _, _, prior_sites, likelihood_sites = split_log_probs(prototype)
+    _, _, prior_sites, likelihood_sites, _ = split_log_probs(prototype)
+
+    def split_fn(position: Position, sites: tuple[str, ...]) -> tuple:
+        prior, likelihood, _, _, extra = split_log_probs(position, sites)
+        return jnp.asarray(prior), jnp.asarray(likelihood), jnp.asarray(extra)
 
     # ---- prior draws -----------------------------------------------------
 
     not_samplable = []
+    improper = set()
     for name, site in latent_sites.items():
         if isinstance(_base_distribution(site["fn"]), dist.ImproperUniform):
             not_samplable.append(f"'{name}' has an improper prior")
+            improper.add(name)
 
     def sample_prior(rng_key: jax.Array, num_samples: int) -> Position:
         if not_samplable:
@@ -246,6 +272,42 @@ def compile_model(
     draw_prior_chunked = jax.jit(
         lambda keys: jax.lax.map(draw_prior_one, keys, batch_size=CONSTRAIN_BATCH_SIZE)
     )
+
+    # ---- sites missing from starting points ------------------------------
+
+    def complete_one(rng_key: jax.Array, known: Position, missing: tuple) -> Position:
+        substituted = handlers.substitute(
+            model, substitute_fn=partial(unconstrain_reparam, known)
+        )
+        tr = handlers.trace(handlers.seed(substituted, rng_key)).get_trace(
+            *model_args, **model_kwargs
+        )
+        params = {name: tr[name]["value"] for name in latent_names}
+        full = unconstrain_fn(model, model_args, model_kwargs, params)
+        return {name: full[name] for name in missing}
+
+    def complete_fn(rng_key: jax.Array, positions: Position) -> Position:
+        missing = tuple(n for n in latent_names if n not in positions)
+        if not missing:
+            return positions
+        undrawable = [n for n in missing if n in improper]
+        if undrawable:
+            raise ValueError(
+                f"The starting points lack the sites {undrawable}, which cannot "
+                "be sampled directly (improper prior). Supply starting points "
+                "with every site."
+            )
+        known = {n: positions[n] for n in latent_names if n in positions}
+        num = jax.tree.leaves(known)[0].shape[0]
+        keys = jax.random.split(rng_key, num)
+        drawn = jax.jit(
+            lambda keys, known: jax.lax.map(
+                lambda args: complete_one(args[0], args[1], missing),
+                (keys, known),
+                batch_size=CONSTRAIN_BATCH_SIZE,
+            )
+        )(keys, known)
+        return {**positions, **drawn}
 
     # ---- back to constrained space ---------------------------------------
 
@@ -280,6 +342,8 @@ def compile_model(
         prior_sites=tuple(prior_sites),
         likelihood_sites=tuple(likelihood_sites),
         logjoint_fn=logjoint_fn,
+        split_fn=split_fn,
+        complete_fn=complete_fn,
     )
 
 
@@ -312,13 +376,21 @@ def compile_path(
     run started from reference posterior draws estimates
     :math:`\log(Z / Z_{\text{ref}})`, a log Bayes factor.
 
-    Contract: both models have the same latent sites, with the same shapes and
-    supports (checked by comparing ``constrain`` at a few points), and the
-    reference posterior is positive wherever the model's is. Where either log
-    joint is not finite the difference is set to a large negative number,
-    which confines the path to the reference's support. A site that only one
-    model uses can be added to the other with its prior and no likelihood
-    term.
+    Contract: a latent site in both models has the same shape and support
+    (checked by comparing ``constrain`` at a few points), and the reference
+    posterior is positive wherever the model's is. Where either log joint is
+    not finite the difference is set to a large negative number, which
+    confines the path to the reference's support.
+
+    The models may have different latent sites. Each model's log joint is then
+    extended with the log prior (and Jacobian) of the sites only the other
+    model has, so the path runs over the union of the sites. A site in both
+    models keeps each model's own prior. Prior terms are evaluated at the full
+    position and may depend on any site. Each model is traced once per density
+    evaluation. A prior written as a ``numpyro.factor`` counts as likelihood
+    and is not carried over. ``constrain`` returns every site, shared sites
+    and deterministic sites from ``model`` first, plus the reference's
+    deterministic sites when the site sets differ.
 
     ``sample_prior`` of the result raises: start the run from draws of the
     reference posterior (e.g. a previous run's result).
@@ -331,24 +403,36 @@ def compile_path(
     target = compile_model(model, model_args, model_kwargs, rng_key=rng_key)
     ref = compile_model(reference, reference_args, reference_kwargs, rng_key=rng_key)
 
+    shared = tuple(k for k in target.prototype if k in ref.prototype)
+    only_model = tuple(k for k in target.prototype if k not in ref.prototype)
+    only_ref = tuple(k for k in ref.prototype if k not in target.prototype)
+    union = bool(only_model or only_ref)
+
     def layout(m):
-        return {k: jnp.shape(v) for k, v in m.prototype.items()}
+        return {k: jnp.shape(m.prototype[k]) for k in shared}
 
     if layout(target) != layout(ref):
         raise ValueError(
-            "The model and the reference must have the same latent sites with "
-            f"the same shapes; got {layout(target)} and {layout(ref)}."
+            "Where the model and the reference share a site name they must have "
+            "the same latent sites with the same shapes; got "
+            f"{layout(target)} and {layout(ref)}."
         )
+    prototype = {**target.prototype, **{k: ref.prototype[k] for k in only_ref}}
     key = jax.random.key(1) if rng_key is None else rng_key
     points = jax.tree.map(
         lambda x: (
             x + jax.random.normal(key, (num_checks,) + jnp.shape(x), jnp.result_type(x))
         ),
-        target.prototype,
+        prototype,
     )
-    a, b = target.constrain(points), ref.constrain(points)
+
+    def restrict(m, positions):
+        return {k: positions[k] for k in m.prototype}
+
+    a = target.constrain(restrict(target, points))
+    b = ref.constrain(restrict(ref, points))
     mismatched = [
-        k for k in target.prototype if not np.allclose(a[k], b[k], rtol=1e-6, atol=1e-9)
+        k for k in shared if not np.allclose(a[k], b[k], rtol=1e-6, atol=1e-9)
     ]
     if mismatched:
         raise ValueError(
@@ -357,12 +441,26 @@ def compile_path(
         )
 
     def joints(position: Position) -> tuple[jax.Array, jax.Array]:
-        """Reference log joint and sanitised difference, one evaluation each."""
-        joint, ref_joint = target.logjoint_fn(position), ref.logjoint_fn(position)
+        """Reference log joint and sanitised difference, one evaluation each.
+
+        With different site sets, each model's log joint also holds the prior
+        of the sites only the other model has. That prior comes from the other
+        model's own trace, so no likelihood is evaluated twice.
+        """
+        if union:
+            prior, likelihood, extra_model = target.split_fn(position, only_model)
+            ref_prior, ref_likelihood, extra_ref = ref.split_fn(position, only_ref)
+            joint = prior + likelihood + extra_ref
+            ref_joint = ref_prior + ref_likelihood + extra_model
+        else:
+            joint, ref_joint = target.logjoint_fn(position), ref.logjoint_fn(position)
         difference = jnp.where(
             jnp.isfinite(joint) & jnp.isfinite(ref_joint), joint - ref_joint, jnp.nan
         )
         return ref_joint, _sanitise(difference)
+
+    def logprior_fn(position: Position) -> jax.Array:
+        return joints(position)[0] if union else ref.logjoint_fn(position)
 
     def loglikelihood_fn(position: Position) -> jax.Array:
         return joints(position)[1]
@@ -371,17 +469,38 @@ def compile_path(
         ref_joint, difference = joints(position)
         return ref_joint + tempering_param * difference
 
+    def constrain(positions: Position) -> dict[str, jax.Array]:
+        out = target.constrain(restrict(target, positions))
+        if not union:
+            return out
+        return {**ref.constrain(restrict(ref, positions)), **out}
+
+    def complete_fn(rng_key, positions):
+        absent = [k for k in only_ref if k not in positions]
+        if absent:
+            raise ValueError(
+                f"The starting points lack the reference's sites {absent}; they "
+                "must come from the reference posterior."
+            )
+        return target.complete_fn(rng_key, positions)
+
     def sample_prior(rng_key, num_samples):
         raise ValueError(
             "A reference path starts from the reference posterior: pass init=... "
             "(e.g. the result of a run on the reference model)."
         )
 
+    site_slices = ravel_layout(prototype)
     return target._replace(
-        logprior_fn=ref.logjoint_fn,
+        logprior_fn=logprior_fn,
         loglikelihood_fn=loglikelihood_fn,
         tempered_logdensity_fn=tempered_logdensity_fn,
         sample_prior=sample_prior,
+        constrain=constrain,
+        prototype=prototype,
+        site_slices=site_slices,
+        dim=sum(s.stop - s.start for s in site_slices.values()),
+        complete_fn=complete_fn,
         prior_sites=(),
         likelihood_sites=(),
     )

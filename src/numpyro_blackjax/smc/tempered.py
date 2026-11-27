@@ -83,7 +83,10 @@ class TemperedSMC:
         A NumPyro model to temper *from*. The run goes from the reference
         posterior to the model's posterior, and ``log_Z`` estimates
         ``log(Z_model / Z_reference)``, a log Bayes factor. Both models must
-        have the same latent sites and supports. See
+        have the same shape and support for the latent sites they share, and
+        may differ in the others. Starting points may lack the sites only the
+        model has: they are drawn from the model's prior given the other sites,
+        or ``ValueError`` if that prior cannot be sampled. See
         :func:`~numpyro_blackjax.model.compile_path`.
     reference_args, reference_kwargs
         Arguments for the reference model. They default to the model's.
@@ -160,6 +163,13 @@ class TemperedSMC:
             )
         else:
             particles = initial_particles(self.init, prior_key, num_runs, num_particles)
+            # Sites only the model has (starting points from the reference
+            # lack them) are drawn from the model's prior given the others.
+            flat = jax.tree.map(lambda x: x.reshape((-1,) + x.shape[2:]), particles)
+            flat = compiled.complete_fn(jax.random.fold_in(prior_key, 1), flat)
+            particles = jax.tree.map(
+                lambda x: x.reshape((num_runs, num_particles) + x.shape[1:]), flat
+            )
 
         kernel = step.build_kernel(
             compiled.logprior_fn,
