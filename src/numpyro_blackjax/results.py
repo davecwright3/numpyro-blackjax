@@ -379,7 +379,8 @@ class TIResult:
     tuning
         The :class:`Tuning` used.
     num_gradients
-        Gradient evaluations of the pilots and the sweep, summed over chains.
+        Gradient evaluations of the pilots and the sweep (both rounds with an
+        adaptive ladder), summed over chains.
     final_positions
         Unconstrained positions of every chain after the sweep, keyed by
         site, with leaves ``(num_chains, ...)``; upward chains first.
@@ -388,6 +389,9 @@ class TIResult:
         ``(2, chains, num_rungs)``; otherwise None.
     model_call
         The model and the arguments ``run`` passed to it.
+    first_round
+        With an adaptive ladder, the linear first round whose spread of
+        :math:`\Delta` placed this result's rungs; otherwise None.
     """
 
     betas: jax.Array
@@ -407,3 +411,4 @@ class TIResult:
     final_positions: Any
     trace: dict | None
     model_call: ModelCall | None = None
+    first_round: TIResult | None = None

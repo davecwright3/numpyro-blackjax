@@ -22,7 +22,8 @@ def run_rounds(
 ) -> list:
     """Tune once, then run on ladders refined round by round.
 
-    Round 1 runs on the sampler's own ``ladder``. Each later round runs on
+    Round 1 runs on the sampler's own ``ladder`` as given (a rung count is
+    linear here: ``adapt`` does not apply). Each later round runs on
     ``neyman_ladder(previous_result, n, **neyman_kwargs)`` for ``n`` in
     ``rounds``, with the same :class:`~numpyro_blackjax.results.Tuning` and the
     sampler's other settings. Rounds are not combined: the last result is the
@@ -53,7 +54,8 @@ def run_rounds(
     neyman_kwargs = {} if neyman_kwargs is None else neyman_kwargs
     keys = jax.random.split(rng_key, len(rounds) + 2)
     tuning = sampler.tune(keys[0], *model_args, init=init, **model_kwargs)
-    results = [sampler.run(keys[1], *model_args, tuning=tuning, **model_kwargs)]
+    first = sampler._with_ladder(sampler.betas)  # one sweep, no adaptation
+    results = [first.run(keys[1], *model_args, tuning=tuning, **model_kwargs)]
     for key, num_rungs in zip(keys[2:], rounds, strict=True):
         ladder = neyman_ladder(results[-1], num_rungs, **neyman_kwargs)
         results.append(

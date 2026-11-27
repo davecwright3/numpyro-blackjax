@@ -219,7 +219,11 @@ result.gap  # downward minus upward TI; many errors wide means too few rungs
 ```
 
 The method follows Malnati, Kralj & Olum (arXiv 2610.24354). `ladder` is a number of
-evenly spaced rungs or an array from `ladder_linear`, `ladder_power` or `ladder_sigmoid`.
+rungs or an array from `ladder_linear`, `ladder_power` or `ladder_sigmoid`. A number of
+rungs is adaptive by default: `run` sweeps a linear ladder of `first_rungs` rungs (250,
+clipped to `ladder`), places `ladder` rungs with `neyman_ladder`, sweeps those with the
+same tuning, and returns the second round, with the first in `result.first_round`. An
+array ladder is used as given, and `adapt=False` gives one sweep on the linear ladder.
 Pilot ChEES warmups at a few fixed $\beta$ (`tune`) set the HMC step size, diagonal
 metric and trajectory length, and the settings are interpolated between pilots. Half the
 chains then go up the ladder and half come down, with one HMC transition per rung. The
@@ -234,6 +238,9 @@ Compare `bar` with `log_Z`. On the 20-D Gaussian of `tests/test_ti.py`, with 64 
 and 16 seeds per setting (`benchmarks/results/2026-11-27_ti-lag`), BAR's bias was
 consistent with zero from 1000 linear rungs on, while TI was still up to 0.9 below the
 truth there. On 250 linear rungs both were biased: BAR by 2 to 3 and TI by 6 to 7.
+On the same Gaussian, a 250-rung linear round followed by 1000 Neyman rungs gave TI bias
+-0.05 ± 0.06 and a gap of 8.0, against -0.34 ± 0.14 and 28.7 for 1000 linear rungs
+(`benchmarks/results/2026-11-27_ti-neyman`, 16 seeds); that is why the default adapts.
 
 `run(key, ..., tuning=ti.tune(key0, ...))` reuses a tuning, which is a NamedTuple of
 arrays that can be pickled. For a Bayes factor, pass `reference=` and `init=` draws from
@@ -254,8 +261,8 @@ ladder = neyman_ladder(results[0], 10000)  # the same step, for your own loop
 integrand, estimated in 10 groups of rungs as in the paper (`method="groups"`). A floor
 keeps every region at least 0.1 of the mean density. `method="smoothed"` estimates the
 spread at each rung across chains instead; it is experimental and needs 4 chains or more.
-Round 1 runs on the sampler's own ladder, and `rounds` gives the sizes of the later
-rounds. Rounds share one tuning and are not combined.
+Round 1 runs on the sampler's own ladder (linear for a number of rungs, without the
+adaptive default), and `rounds` gives the sizes of the later rounds. Rounds share one tuning and are not combined.
 
 A long sweep can run in chunks and resume after an interruption:
 
@@ -266,10 +273,11 @@ step = ti.sweep_fn(y)  # compiles once; holds the model arguments
 state = init_sweep(ti, key, y, tuning=tuning)
 while int(state.step) < len(ti.betas):
     state = step(state, 10_000)  # pickle `state` between chunks
-result = finish_sweep(ti, state, y)  # equal to ti.run(key, y, tuning=tuning)
+result = finish_sweep(ti, state, y)  # ti.run(key, y, tuning=tuning) with adapt=False
 ```
 
-The state holds arrays only, including the ladder and the tuning. After a resume in a
+The chunk API sweeps `ti.betas` as given, with no adaptive first round. The state holds
+arrays only, including the ladder and the tuning. After a resume in a
 new process, make a new `step` with the same model arguments.
 
 ## ArviZ

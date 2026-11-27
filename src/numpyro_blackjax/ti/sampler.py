@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import functools
 import inspect
 import warnings
@@ -25,12 +26,14 @@ from numpyro_blackjax.mcmc.chees import STIFF_RATIO, ChEES
 from numpyro_blackjax.model import ModelCall, compile_model, compile_path
 from numpyro_blackjax.results import TIResult, Tuning
 from numpyro_blackjax.ti.chunks import finish, start
-from numpyro_blackjax.ti.ladders import check_ladder
+from numpyro_blackjax.ti.ladders import check_ladder, ladder_linear, neyman_ladder
 from numpyro_blackjax.ti.sweep import advance
 
 __all__ = ["ThermodynamicIntegration"]
 
 TI_ERRORS = ("auto", "chains", "batches")
+# neyman_ladder's default number of groups, used for the adaptive second round.
+NEYMAN_GROUPS = 10
 # With fewer chains per direction, ti_error="auto" uses "batches".
 MIN_CHAINS_FOR_CHAINS_ERROR = 8
 
@@ -61,7 +64,7 @@ def pilot_start(logdensity, step_sizes, inverse_mass_matrices):
 
 
 class ThermodynamicIntegration:
-    r"""Thermodynamic integration on a dense, fixed ladder (Malnati et al. 2026).
+    r"""Thermodynamic integration on a dense ladder (Malnati et al. 2026).
 
     Estimates :math:`\log Z` of a NumPyro model (prior to posterior) or, with a
     ``reference`` model, the log Bayes factor :math:`\log(Z / Z_{\text{ref}})`
@@ -95,6 +98,18 @@ class ThermodynamicIntegration:
        downward minus upward TI. A gap many errors wide means the chains lag
        behind :math:`\beta` ("thermic lag"); use more rungs.
 
+    By default, a ladder given as a number of rungs ``n`` is adaptive
+    (Malnati et al. Sec. 3.4): :meth:`run` sweeps a linear ladder of
+    ``first_rungs`` rungs, places ``n`` rungs with
+    :func:`~numpyro_blackjax.neyman_ladder` (density proportional to the
+    spread of :math:`\Delta`), and sweeps those with the same tuning. On a
+    20-D Gaussian (64 chains, 16 seeds), a 250-rung first round and a
+    1000-rung second round gave a gap of 8.0 against 28.7 for 1000 linear
+    rungs, and TI bias consistent with zero (-0.05 +- 0.06 against
+    -0.34 +- 0.14) (benchmarks/results/2026-11-27_ti-neyman). Pass
+    ``adapt=False`` for one sweep on the linear ladder, or pass an array
+    ladder, which is always used as given.
+
     Parameters
     ----------
     model
@@ -109,9 +124,19 @@ class ThermodynamicIntegration:
         All chains, even and at least 2: half go up and half go down. One per
         direction is the paper's setup.
     ladder
-        A number of rungs (evenly spaced), or an array such as
-        :func:`ladder_linear`, :func:`ladder_power` or :func:`ladder_sigmoid`
-        give: strictly increasing from 0 to 1.
+        A number of rungs, or an array such as :func:`ladder_linear`,
+        :func:`ladder_power` or :func:`ladder_sigmoid` give: strictly
+        increasing from 0 to 1. A number of rungs is placed adaptively unless
+        ``adapt=False``; an array is used as given.
+    adapt
+        With an integer ``ladder``, run a linear first round and return a
+        second round on a Neyman ladder of ``ladder`` rungs (default True).
+        With ``adapt=False``, ``run`` is one sweep on ``ladder_linear(ladder)``.
+        Ignored for an array ladder. :func:`run_rounds` and the chunk API
+        always sweep the sampler's ladder as given.
+    first_rungs
+        Rungs of the linear first round (default 250, at least 2), clipped to
+        the number of rungs in ``ladder``.
     reference_args, reference_kwargs
         Arguments for the reference model; they default to the model's.
     ti_error
@@ -171,6 +196,8 @@ class ThermodynamicIntegration:
         ti_error: str = "auto",
         num_groups: int = 10,
         store_trace: bool = False,
+        adapt: bool = True,
+        first_rungs: int = 250,
         chain_batch_size: int | None = None,
         pilot_betas: Any = 5,
         pilot_num_warmup: int = _CHEES["num_warmup"],
@@ -193,6 +220,17 @@ class ThermodynamicIntegration:
             self.pilot_betas = check_ladder(pilot_betas)
         if not 1 <= num_groups <= self.betas.shape[0]:
             raise ValueError("num_groups must be between 1 and the number of rungs.")
+        if int(first_rungs) != first_rungs or first_rungs < 2:
+            raise ValueError(
+                f"first_rungs must be an integer >= 2; got {first_rungs!r}."
+            )
+        self.adapt = bool(adapt) and np.ndim(ladder) == 0
+        self.first_rungs = int(first_rungs)
+        if self.adapt and num_groups > min(self.first_rungs, self.betas.shape[0]):
+            raise ValueError(
+                "num_groups must be at most the rungs of the first round "
+                f"(first_rungs = {self.first_rungs}, clipped to the ladder)."
+            )
         self.model = model
         self.reference = reference
         self.reference_args = reference_args
@@ -224,6 +262,7 @@ class ThermodynamicIntegration:
         """A copy of this sampler on another ladder, with the same settings."""
         other = copy.copy(self)
         other.betas = check_ladder(ladder)
+        other.adapt = False
         if not 1 <= self.num_groups <= other.betas.shape[0]:
             raise ValueError("num_groups must be between 1 and the number of rungs.")
         return other
@@ -401,6 +440,14 @@ class ThermodynamicIntegration:
     ) -> TIResult:
         """Tune (unless ``tuning`` is given), sweep, and estimate.
 
+        With adaptation (an integer ladder and ``adapt=True``), the sweep is
+        two rounds: linear with ``first_rungs`` rungs, then
+        ``neyman_ladder(first, n)``. The result is the second round's, with
+        the first in ``result.first_round``; ``num_gradients`` counts the
+        tuning and both sweeps. ``jax.random.split(rng_key, 3)`` gives the
+        keys of the tuning, the first round and the second round. Without
+        adaptation, the tuning key is the same and the sweep uses ``rng_key``.
+
         ``init`` is passed to :meth:`tune`; it is unused with ``tuning``.
         The same key gives the same result, with or without a ``tuning`` that
         :meth:`tune` made from the first of ``jax.random.split(rng_key, 3)``.
@@ -408,9 +455,27 @@ class ThermodynamicIntegration:
         Raises ``ValueError`` if :math:`\\Delta` was not finite at any rung,
         naming the rungs: any estimate would then be meaningless.
         """
+        tune_key, first_key, second_key = jax.random.split(rng_key, 3)
         if tuning is None:
-            tune_key = jax.random.split(rng_key, 3)[0]
             tuning = self.tune(tune_key, *model_args, init=init, **model_kwargs)
+        if self.adapt:
+            n = self.betas.shape[0]
+            first = self._with_ladder(ladder_linear(min(self.first_rungs, n))).run(
+                first_key, *model_args, tuning=tuning, **model_kwargs
+            )
+            num_groups = min(NEYMAN_GROUPS, first.betas.shape[0])
+            ladder = neyman_ladder(first, n, num_groups=num_groups)
+            second = self._with_ladder(ladder).run(
+                second_key, *model_args, tuning=tuning, **model_kwargs
+            )
+            sweeps = (first.num_gradients - tuning.num_gradients) + (
+                second.num_gradients - tuning.num_gradients
+            )
+            return dataclasses.replace(
+                second,
+                first_round=first,
+                num_gradients=tuning.num_gradients + sweeps,
+            )
         step = self.sweep_fn(*model_args, **model_kwargs)
         state = start(self, rng_key, tuning, step.compiled.dim)
         state = step(state, self.betas.shape[0])

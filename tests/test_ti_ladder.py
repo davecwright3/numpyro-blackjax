@@ -135,7 +135,9 @@ def test_floor(method):
 def test_neyman_not_worse():
     y = data(20)
     _, _, log_Z = analytic(y)
-    sampler = ThermodynamicIntegration(gaussian_model, num_chains=64, ladder=2000)
+    sampler = ThermodynamicIntegration(
+        gaussian_model, num_chains=64, ladder=2000, adapt=False
+    )
     tuning = sampler.tune(jax.random.key(100), y)
     pilot = sampler.run(jax.random.key(101), y, tuning=tuning)
     neyman = ThermodynamicIntegration(
@@ -213,6 +215,7 @@ def chunk_sampler(num_rungs=20):
         ladder=num_rungs,
         pilot_num_warmup=60,
         store_trace=True,
+        adapt=False,
     )
 
 
