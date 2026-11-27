@@ -1,5 +1,7 @@
 """Summarize a benchmarks/ti_lag.py or ti_neyman.py run: bias, spread and z per configuration.
 
+An optional second argument replaces the truth recorded in the run.
+
 pixi run python benchmarks/ti_lag_summary.py benchmarks/results/<run>/output.txt
 """
 
@@ -9,7 +11,7 @@ import sys
 from collections import defaultdict
 
 
-def main(path):
+def main(path, truth_override=None):
     rows, truth = [], None
     with open(path) as f:
         lines = f.readlines()
@@ -21,6 +23,8 @@ def main(path):
             truth = rec["truth"]
         else:
             rows.append(rec)
+    if truth_override is not None:
+        truth = truth_override
     groups = defaultdict(list)
     for r in rows:
         if "method" in r:
@@ -58,4 +62,4 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else None)
