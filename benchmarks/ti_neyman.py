@@ -33,19 +33,20 @@ jax.config.update("jax_enable_x64", True)
 DIM = 20
 
 
-def target(name, num_chains):
+def target(name, num_chains, **options):
     """``(make_sampler(ladder), model_args, init, truth)`` for a target name.
 
     "gaussian": the 20-D conjugate Gaussian, prior to posterior (as in ti_lag.py).
     "toy": the paper's toy model switch, model A to model B with noise width 1,
     as in tests/test_ti.py (imported from there; truth by quadrature).
+    ``options`` go to ThermodynamicIntegration.
     """
     if name == "gaussian":
         y = data(DIM)
 
         def make(ladder):
             return ThermodynamicIntegration(
-                gaussian_model, num_chains=num_chains, ladder=ladder
+                gaussian_model, num_chains=num_chains, ladder=ladder, **options
             )
 
         return make, (y,), None, log_evidence(y)
@@ -59,7 +60,11 @@ def target(name, num_chains):
 
         def make(ladder):
             return ThermodynamicIntegration(
-                toy_model_b, toy_model_a, num_chains=num_chains, ladder=ladder
+                toy_model_b,
+                toy_model_a,
+                num_chains=num_chains,
+                ladder=ladder,
+                **options,
             )
 
         return make, (), init, float(toy_log_bf())
