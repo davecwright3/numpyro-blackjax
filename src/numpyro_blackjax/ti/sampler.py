@@ -122,8 +122,8 @@ class ThermodynamicIntegration:
         A NumPyro model to integrate *from*: the run estimates
         ``log(Z_model / Z_reference)``. Their latent sites may differ: the
         path runs over the union of the sites (see
-        :func:`~numpyro_blackjax.model.compile_path`). Needs ``init``: draws
-        from the reference posterior.
+        :func:`~numpyro_blackjax.model.compile_path`). Without ``init``, the
+        first pilot starts from the reference's prior; see :meth:`tune`.
     num_chains
         All chains, even and at least 2: half go up and half go down. One per
         direction is the paper's setup, but then the ``ti`` error is NaN; at
@@ -311,23 +311,39 @@ class ThermodynamicIntegration:
         """Run the pilot warmups; return a :class:`~numpyro_blackjax.results.Tuning`.
 
         ``init`` is where the first pilot's chains start: any ``init`` that
-        :class:`~numpyro_blackjax.ChEES` takes. It defaults to prior draws
-        for a model alone; a ``reference`` needs draws from its posterior.
-        Sites only the model has, which such draws lack, are drawn from the
-        model's prior given the other sites. Draws that include every site are
-        used as given.
+        :class:`~numpyro_blackjax.ChEES` takes. It defaults to ``"prior"``:
+        prior draws for a model alone and, with a ``reference``, draws from
+        the reference's prior, from which the first pilot (at
+        :math:`\beta = 0`, the reference posterior) adapts. Draws from the
+        reference posterior also work and spare that pilot the trip from the
+        prior. Sites only the model has, which such draws lack, are drawn from
+        the model's prior given the other sites. Draws that include every site
+        are used as given. Raises ``ValueError`` if a site to be drawn from a
+        prior has an improper prior.
         """
         compiled = self._compile(model_args, model_kwargs)
         if init is None:
             init = "prior"
         init_key, pilot_key = jax.random.split(rng_key)
-        positions = starting_positions(
-            compiled,
-            init,
-            init_key,
-            self.num_chains // 2,
-            model_call=ModelCall(self.model, model_args, model_kwargs),
-        )
+        if self.reference is not None and isinstance(init, str) and init == "prior":
+            # The path's own prior cannot be sampled (compile_path refuses, for
+            # TemperedSMC's sake). Here the first pilot adapts at beta = 0, the
+            # reference posterior, so it can start from the reference's prior.
+            ref_args, ref_kwargs = self.reference_args, self.reference_kwargs
+            reference = compile_model(
+                self.reference,
+                model_args if ref_args is None else ref_args,
+                model_kwargs if ref_kwargs is None else ref_kwargs,
+            )
+            positions = reference.sample_prior(init_key, self.num_chains // 2)
+        else:
+            positions = starting_positions(
+                compiled,
+                init,
+                init_key,
+                self.num_chains // 2,
+                model_call=ModelCall(self.model, model_args, model_kwargs),
+            )
         # Sites only the model has (starting points from the reference lack
         # them) are drawn from the model's prior given the others.
         positions = compiled.complete_fn(jax.random.fold_in(init_key, 1), positions)

@@ -247,7 +247,9 @@ On the same Gaussian, a 250-rung linear round followed by 1000 Neyman rungs gave
 
 `run(key, ..., tuning=ti.tune(key0, ...))` reuses a tuning, which is a NamedTuple of
 arrays that can be pickled. For a Bayes factor, pass `reference=` and `init=` draws from
-the reference posterior, as for `TemperedSMC`. `run` raises `ValueError` if the
+the reference posterior, as for `TemperedSMC`, or leave out `init`: the first pilot, at
+$\beta = 0$ (the reference posterior), then starts from the reference's prior and adapts
+there, so no separate run on the reference is needed. `run` raises `ValueError` if the
 integrand is not finite at a rung.
 
 To place rungs where they help, refine the ladder over rounds (Malnati et al. Sec. 3.4):

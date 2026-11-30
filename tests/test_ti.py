@@ -364,6 +364,70 @@ def test_bayes_factor_union():
         within(result.estimates[name], log_bf)
 
 
+@pytest.mark.slow
+def test_bayes_factor_union_from_prior():
+    # As test_bayes_factor_union, with no init: the first pilot starts from the
+    # reference's prior (devnotes/specs/2026-11-30-ti-path-prior-start.md).
+    n = 30
+    x = jnp.linspace(-1.0, 1.0, n)
+    y = 0.3 + 0.8 * x + jax.random.normal(jax.random.key(0), (n,))
+
+    def log_marginal(cov):
+        return float(dist.MultivariateNormal(jnp.zeros(n), cov).log_prob(y))
+
+    base = jnp.eye(n) + 4.0 * jnp.ones((n, n))
+    log_bf = log_marginal(base + jnp.outer(x, x)) - log_marginal(base)
+    sampler = ThermodynamicIntegration(
+        union_model, union_reference, num_chains=64, ladder=2000
+    )
+    result = sampler.run(jax.random.key(2), y, x)
+    for name in ("ti", "ais", "bar"):
+        within(result.estimates[name], log_bf)
+
+
+def union_pair_data():
+    n = 30
+    x = jnp.linspace(-1.0, 1.0, n)
+    return 0.3 + 0.8 * x + jax.random.normal(jax.random.key(0), (n,)), x
+
+
+def test_path_prior_start():
+    y, x = union_pair_data()
+    sampler = ThermodynamicIntegration(
+        union_model, union_reference, num_chains=8, ladder=10, pilot_num_warmup=50
+    )
+    tuning = sampler.tune(jax.random.key(0), y, x)
+    for positions in (tuning.positions_beta0, tuning.positions_beta1):
+        assert positions.shape == (4, 2)
+        assert bool(jnp.all(jnp.isfinite(positions)))
+    again = sampler.tune(jax.random.key(0), y, x, init="prior")
+    for a, b in zip(jax.tree.leaves(tuning), jax.tree.leaves(again), strict=True):
+        np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
+
+
+def test_path_prior_improper():
+    y, x = union_pair_data()
+
+    def improper_reference(y, x):
+        mu = numpyro.sample("mu", dist.ImproperUniform(dist.constraints.real, (), ()))
+        numpyro.sample("y", dist.Normal(mu, 1.0), obs=y)
+
+    def improper_model(y, x):
+        mu = numpyro.sample("mu", dist.Normal(0.0, 2.0))
+        s = numpyro.sample("s", dist.ImproperUniform(dist.constraints.real, (), ()))
+        numpyro.sample("y", dist.Normal(mu + s * x, 1.0), obs=y)
+
+    kwargs = dict(num_chains=8, ladder=10, pilot_num_warmup=50)
+    with pytest.raises(ValueError, match="'mu' has an improper prior"):
+        ThermodynamicIntegration(union_model, improper_reference, **kwargs).tune(
+            jax.random.key(0), y, x
+        )
+    with pytest.raises(ValueError, match=r"\['s'\].*improper prior"):
+        ThermodynamicIntegration(improper_model, union_reference, **kwargs).tune(
+            jax.random.key(0), y, x
+        )
+
+
 # ---- 8 ---------------------------------------------------------------------------
 
 TOY_X, TOY_Y, TOY_N, TOY_NOISE = 204.90012, 1186.06538, 100, 1.0
