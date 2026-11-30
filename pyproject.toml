@@ -65,8 +65,13 @@ pyarrow = "*"
 [tool.pixi.feature.gpu.pypi-dependencies]
 jax = { version = "*", extras = ["cuda13"] }
 
+# Upstream Discovery for examples/pta/curn_bayes_factor.py.
+[tool.pixi.feature.discovery.pypi-dependencies]
+discovery = { git = "https://github.com/nanograv/discovery", rev = "18ab4c010b2e8e09eb81fdb145b296da024659fa" }
+
 [tool.pixi.environments]
 examples = ["examples"]
+discovery = ["discovery"]
 gpu = ["examples", "gpu"]
 
 [tool.pytest.ini_options]
