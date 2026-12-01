@@ -288,8 +288,9 @@ The default warmup costs more on easy targets and pays off on hard ones:
 - On the four CPU targets, which start well and converge easily, it cost 1.5 to 3.2
   times more gradients per effective sample than `warmup="blackjax"` once warmup is
   counted, and up to 4 times the wall time.
-- It is the warmup that converged on the 458- and 4298-dimensional pulsar-timing models
-  in `examples/pta`.
+- It converged from a uniform start on 458- and 4298-dimensional pulsar-timing models
+  where `warmup="blackjax"` did not. Those runs were local tests and are not in this
+  repository.
 
 ### Options
 
@@ -476,12 +477,10 @@ The other results convert like this:
 - `examples/` has short scripts: ChEES on eight schools, TemperedSMC on a mixture, a
   Bayes factor by tempering between two models, and nested sampling against SMC. Run them
   with `pixi run python examples/<name>.py`.
-- `examples/pta/` has pulsar-timing examples with Discovery:
-  - continuous-wave searches, which drove much of the development;
-  - `hd_bayes_factor.py`, the log Bayes factor of Hellings-Downs correlations against
-    CURN from model-switch `ThermodynamicIntegration`. It runs in the `discovery` pixi
-    environment, which installs upstream Discovery from git. See
-    `examples/pta/README.md`.
+- `examples/pta/hd_bayes_factor.py` computes the log Bayes factor of Hellings-Downs
+  correlations against CURN from model-switch `ThermodynamicIntegration`, with
+  Discovery. It runs in the `discovery` pixi environment, which installs upstream
+  Discovery from git. See `examples/pta/README.md`.
 - `benchmarks/` has the benchmark scripts, and `benchmarks/results/` their output.
 
 ## License

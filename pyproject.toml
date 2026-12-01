@@ -55,12 +55,6 @@ scipy = "*"
 [tool.pixi.tasks]
 test = "pytest"
 
-# The pulsar-timing examples in examples/pta/. Discovery itself is not installed;
-# the examples import it from a checkout, see DISCOVERY_PATH there.
-[tool.pixi.feature.examples.dependencies]
-pandas = "*"
-pyarrow = "*"
-
 # CUDA JAX on a local NVIDIA GPU.
 [tool.pixi.feature.gpu.pypi-dependencies]
 jax = { version = "*", extras = ["cuda13"] }
@@ -70,9 +64,8 @@ jax = { version = "*", extras = ["cuda13"] }
 discovery = { git = "https://github.com/nanograv/discovery", rev = "18ab4c010b2e8e09eb81fdb145b296da024659fa" }
 
 [tool.pixi.environments]
-examples = ["examples"]
 discovery = ["discovery"]
-gpu = ["examples", "gpu"]
+gpu = ["gpu"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -101,6 +94,5 @@ ignore = [
 # Scripts: long table-formatting lines, closures called inside the loop that defines
 # them, and imports after jax.config.update.
 "benchmarks/*" = ["E501", "B023", "E402"]
-# Research scripts kept as they ran; lint them for errors only.
-"examples/pta/*" = ["E501", "B", "C4", "SIM", "RUF"]
-"examples/pta/notebooks/*" = ["E501", "B", "C4", "SIM", "RUF", "F841"]
+# The pulsar-timing example prints wide tables.
+"examples/pta/*" = ["E501"]
