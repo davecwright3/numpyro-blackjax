@@ -193,8 +193,6 @@ def compile_model(
             "uses for Jacobian terms; rename them."
         )
 
-    # ---- densities -------------------------------------------------------
-
     def split_log_probs(
         position: Position, extra_sites: tuple[str, ...] = ()
     ) -> tuple[Any, Any, list, list, Any]:
@@ -238,8 +236,6 @@ def compile_model(
         prior, likelihood, _, _, extra = split_log_probs(position, sites)
         return jnp.asarray(prior), jnp.asarray(likelihood), jnp.asarray(extra)
 
-    # ---- prior draws -----------------------------------------------------
-
     not_samplable = []
     improper = set()
     for name, site in latent_sites.items():
@@ -272,8 +268,6 @@ def compile_model(
     draw_prior_chunked = jax.jit(
         lambda keys: jax.lax.map(draw_prior_one, keys, batch_size=CONSTRAIN_BATCH_SIZE)
     )
-
-    # ---- sites missing from starting points ------------------------------
 
     def complete_one(rng_key: jax.Array, known: Position, missing: tuple) -> Position:
         substituted = handlers.substitute(
@@ -308,8 +302,6 @@ def compile_model(
             )
         )(keys, known)
         return {**positions, **drawn}
-
-    # ---- back to constrained space ---------------------------------------
 
     def constrain_one(position: Position) -> dict[str, jax.Array]:
         return constrain_fn(

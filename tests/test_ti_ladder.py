@@ -74,9 +74,6 @@ def step_sigma(betas):
     return jnp.where(jnp.asarray(betas) < 0.2, 4.0, 1.0)
 
 
-# ---- 1 ----------------------------------------------------------------------
-
-
 def test_neyman_density():
     # sigma = 4 below beta = 0.2 (a group boundary with 10 groups on a linear
     # ladder) and 1 above: the new rungs are 4 times denser below 0.2 (+-10%).
@@ -89,18 +86,12 @@ def test_neyman_density():
         assert abs(ratio / 4.0 - 1.0) < 0.1, (m, ratio)
 
 
-# ---- 1b ---------------------------------------------------------------------
-
-
 def test_no_method_argument():
     # "groups" is the only placement; method and window are gone.
     result = synthetic_result(ladder_linear(100), 1.0, 4)
     for kwargs in ({"method": "groups"}, {"window": 5}):
         with pytest.raises(TypeError):
             neyman_ladder(result, 100, **kwargs)
-
-
-# ---- 2 ----------------------------------------------------------------------
 
 
 def test_floor():
@@ -116,9 +107,6 @@ def test_floor():
     in_half = np.sum(np.diff(ladder)[ladder[1:] <= 0.45])
     gaps_in_half = np.sum(ladder[1:] <= 0.45)
     assert gaps_in_half / in_half >= floor * mean_density * 0.98
-
-
-# ---- 3 ----------------------------------------------------------------------
 
 
 @pytest.mark.benchmark
@@ -144,9 +132,6 @@ def test_neyman_not_worse():
         f"{np.mean(linear) - float(log_Z):.3f}, {np.mean(adapted) - float(log_Z):.3f}"
     )
     assert np.std(adapted, ddof=1) <= np.std(linear, ddof=1)
-
-
-# ---- 4 ----------------------------------------------------------------------
 
 
 def test_run_rounds(monkeypatch):
@@ -197,9 +182,6 @@ def test_module_functions_removed(name):
         assert not hasattr(module, name)
         with pytest.raises(ImportError):
             exec(f"from {module.__name__} import {name}")
-
-
-# ---- 5 ----------------------------------------------------------------------
 
 
 def results_equal(a, b):

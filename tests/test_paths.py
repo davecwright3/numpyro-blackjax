@@ -126,8 +126,6 @@ def test_path_contract_is_checked():
         TemperedSMC(model, reference=reference)
 
 
-# ---- paths over the union of the latent sites (spec 2026-11-27) ---------------
-
 MU_SD, S_SD = 2.0, 1.5
 X = jnp.linspace(-1.0, 1.0, 12)
 

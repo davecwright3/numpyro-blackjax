@@ -215,8 +215,6 @@ class ThermodynamicIntegration:
         self.jitter_amount = jitter_amount
         self.max_leapfrog_steps = max_leapfrog_steps
 
-    # ---- pieces -------------------------------------------------------------
-
     def _compile(self, model_args, model_kwargs):
         if self.reference is None:
             return compile_model(self.model, model_args, model_kwargs)
@@ -302,8 +300,6 @@ class ThermodynamicIntegration:
             )
 
         return pilot
-
-    # ---- public -----------------------------------------------------------------
 
     def tune(
         self, rng_key: jax.Array, *model_args, init=None, **model_kwargs
@@ -529,8 +525,6 @@ class ThermodynamicIntegration:
         """
         compiled = self._compile(model_args, model_kwargs)
         return finish(state, compiled, ModelCall(self.model, model_args, model_kwargs))
-
-    # ---- sweeps -----------------------------------------------------------------
 
     def _start(self, rng_key, tuning, dim) -> SweepState:
         return start(

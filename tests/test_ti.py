@@ -79,9 +79,6 @@ def within(estimate, truth, k=4.0):
     assert abs(float(value) - truth) < k * float(error), (float(value), truth, error)
 
 
-# ---- 1 ----------------------------------------------------------------------
-
-
 def test_ladders():
     np.testing.assert_allclose(ladder_linear(5), np.linspace(0, 1, 5), rtol=1e-12)
     u = np.linspace(0, 1, 11)
@@ -107,9 +104,6 @@ def test_ladders():
     for ladder in bad:
         with pytest.raises(ValueError, match="ladder"):
             ThermodynamicIntegration(gaussian_model, num_chains=2, ladder=ladder)
-
-
-# ---- 2 ----------------------------------------------------------------------
 
 
 def hand_tuning(dim=3):
@@ -143,9 +137,6 @@ def test_interpolation():
                 lo = jnp.minimum(pilot[p], pilot[p + 1])
                 hi = jnp.maximum(pilot[p], pilot[p + 1])
                 assert bool(jnp.all((value >= lo) & (value <= hi)))
-
-
-# ---- 3 ----------------------------------------------------------------------
 
 
 def test_estimators():
@@ -184,9 +175,6 @@ def test_estimators():
     assert np.isnan(float(estimators.ais_estimate(one, jax.random.key(0))[1]))
 
 
-# ---- 4 ----------------------------------------------------------------------
-
-
 @pytest.mark.slow
 def test_kernel_invariance():
     # 10-D Gaussian pi_beta at beta = 0.5, chains started from exact draws.
@@ -216,8 +204,6 @@ def test_kernel_invariance():
     assert bool(jnp.all(jnp.abs(x.mean(0) - mean) < 4 * mcse_mean))
     assert bool(jnp.all(jnp.abs(x.var(0) - var) < 4 * mcse_var))
 
-
-# ---- 5, 5b, 9, 10 -------------------------------------------------------------
 
 CASE5_DIM = 20
 
@@ -308,9 +294,6 @@ def test_error_calibration_adaptive():
         f"{np.mean(z):.3f}"
     )
     assert 0.6 <= np.std(z, ddof=1) <= 1.4, z
-
-
-# ---- 6, 7 ----------------------------------------------------------------------
 
 
 @pytest.mark.slow
@@ -428,8 +411,6 @@ def test_path_prior_improper():
         )
 
 
-# ---- 8 ---------------------------------------------------------------------------
-
 TOY_X, TOY_Y, TOY_N, TOY_NOISE = 204.90012, 1186.06538, 100, 1.0
 
 
@@ -514,8 +495,6 @@ def test_paper_toy_model():
     within(result.estimates["ti"], log_bf)
 
 
-# ---- 11, 11b, 12, 13, 14 ------------------------------------------------------------
-
 SMALL = dict(num_chains=4, ladder=20, pilot_num_warmup=60)
 
 
@@ -551,9 +530,6 @@ def test_determinism_and_reuse(monkeypatch):
     np.testing.assert_array_equal(reused.betas, first.betas)
     sampler.run(jax.random.key(0), y)
     assert len(calls) == 1
-
-
-# ---- adaptive default (devnotes/specs/2026-11-27-ti-adaptive-default.md) -----------
 
 
 def test_adaptive_default():

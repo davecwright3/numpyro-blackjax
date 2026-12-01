@@ -33,9 +33,6 @@ from numpyro_blackjax import AdjustedMCLMC, ChEES
 jax.config.update("jax_enable_x64", True)
 
 
-# ---- targets -----------------------------------------------------------------
-
-
 def correlated_gaussian():
     scales = jnp.array([0.05, 0.3, 1.0, 3.0, 10.0])
     corr = (
@@ -124,9 +121,6 @@ TARGETS = {
     "logistic-25d": logistic_regression,
     "hier-regression-204d": hierarchical_regression,
 }
-
-
-# ---- measurement -------------------------------------------------------------
 
 
 def min_ess(samples_by_chain):

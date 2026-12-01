@@ -80,9 +80,6 @@ def test_sample_stats(name, extra):
         np.testing.assert_array_equal(stats[name_].values, np.asarray(value))
 
 
-# --- tempered SMC and nested sampling ---
-
-
 @pytest.fixture(scope="module")
 def nested():
     return NestedSampling(model, num_live=200).run(jax.random.key(4), Y, scale=SCALE)
