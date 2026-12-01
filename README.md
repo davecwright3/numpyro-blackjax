@@ -202,10 +202,22 @@ On the same 20-D Gaussian (`benchmarks/results/2026-11-27_ti-neyman`, 16 seeds):
 
 ### Bayes factors
 
-Pass `reference=` to integrate from a reference model to the model. Then:
+Pass `reference=` to integrate from a reference model to the model:
 
-- either pass `init=` draws from the reference posterior, as for `TemperedSMC`;
-- or leave out `init`. The first pilot, at $\beta = 0$ (the reference posterior), then
+```python
+ti = ThermodynamicIntegration(model_b, reference=model_a, num_chains=64, ladder=2000)
+result = ti.run(jax.random.key(0), data)  # no init: starts from model_a's prior
+result.log_Z  # log(Z_b / Z_a)
+result.estimates["bar"]  # should agree with log_Z
+```
+
+The reference model receives the model's arguments. If it takes different ones, pass
+`reference_args=` and `reference_kwargs=`.
+
+The chains can start in one of two ways:
+
+- Pass `init=` draws from the reference posterior, as for `TemperedSMC`.
+- Leave out `init`. The first pilot, at $\beta = 0$ (the reference posterior), then
   starts from the reference's prior and adapts there. No separate run on the reference
   is needed.
 
