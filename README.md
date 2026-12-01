@@ -491,7 +491,8 @@ The other results convert like this:
 ## Examples and benchmarks
 
 - `examples/` has short scripts: ChEES on eight schools, TemperedSMC on a mixture, a
-  Bayes factor by tempering between two models, and nested sampling against SMC. Run them
+  Bayes factor between two models by TemperedSMC and ThermodynamicIntegration against
+  the exact answer, and nested sampling against SMC. Run them
   with `pixi run python examples/<name>.py`.
 - `examples/pta/hd_bayes_factor.py` computes the log Bayes factor of Hellings-Downs
   correlations against CURN from model-switch `ThermodynamicIntegration`, with
