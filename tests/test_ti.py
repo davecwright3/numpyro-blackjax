@@ -739,3 +739,79 @@ def test_nonfinite_delta():
     sampler = ThermodynamicIntegration(half_line, **SMALL)
     with pytest.raises(ValueError, match=r"rungs? \[0"):
         sampler.run(jax.random.key(0), None)
+
+
+def test_imm_interpolates_precision():
+    """Pilot metrics 1 / (p0 + beta p1) are interpolated exactly: the Hessian of
+    log pi_beta is affine in beta, so the sweep interpolates precisions.
+    (devnotes/specs/2026-12-01-ti-metric-interpolation.md, criterion 1)"""
+    p0 = jnp.array([1.0, 4.0, 0.5])
+    p1 = jnp.array([271.0, 10.0, 0.0])
+    betas = jnp.array([0.0, 0.25, 0.5, 0.75, 1.0])
+    imm = 1.0 / (p0 + betas[:, None] * p1)
+    base = hand_tuning()
+    tuning = base._replace(betas=betas, inverse_mass_matrix=imm)
+    for p, beta in enumerate(betas):
+        _, got, _ = sweep.interpolate_settings(tuning, beta)
+        np.testing.assert_allclose(got, imm[p], rtol=1e-12)
+    for beta in (0.003, 0.01, 0.05, 0.1, 0.4, 0.6, 0.95):
+        _, got, _ = sweep.interpolate_settings(tuning, beta)
+        np.testing.assert_allclose(got, 1.0 / (p0 + beta * p1), rtol=1e-12)
+
+
+SWITCH_NOISE, SWITCH_PRIOR_SD = 0.5, 1.0
+SWITCH_X = np.linspace(-1.0, 1.0, 200)
+SWITCH_Y = (
+    0.3
+    + 0.25 * SWITCH_X
+    + SWITCH_NOISE * np.random.default_rng(0).normal(size=SWITCH_X.size)
+)
+
+
+def switch_full(x, y):
+    a = numpyro.sample("a", dist.Normal(0.0, SWITCH_PRIOR_SD))
+    b = numpyro.sample("b", dist.Normal(0.0, SWITCH_PRIOR_SD))
+    numpyro.sample("y", dist.Normal(a + b * x, SWITCH_NOISE), obs=y)
+
+
+def switch_null(x, y):
+    a = numpyro.sample("a", dist.Normal(0.0, SWITCH_PRIOR_SD))
+    numpyro.sample("y", dist.Normal(a, SWITCH_NOISE), obs=y)
+
+
+def switch_log_bf():
+    """Exact log(Z_full / Z_null): y is Gaussian with covariance
+    noise^2 I + prior_sd^2 A A^T for each design matrix A."""
+
+    def log_evidence(design):
+        cov = SWITCH_NOISE**2 * np.eye(SWITCH_X.size)
+        cov = cov + SWITCH_PRIOR_SD**2 * design @ design.T
+        return stats.multivariate_normal(np.zeros(SWITCH_X.size), cov).logpdf(SWITCH_Y)
+
+    ones = np.ones((SWITCH_X.size, 1))
+    return log_evidence(np.hstack([ones, SWITCH_X[:, None]])) - log_evidence(ones)
+
+
+@pytest.fixture(scope="module")
+def switch_runs():
+    """The nested regression switch, where the variance of b falls from 1 at
+    beta = 0 to 0.07 at beta = 0.05 (2026-12-01-ti-metric-interpolation.md)."""
+    sampler = ThermodynamicIntegration(
+        switch_full, reference=switch_null, num_chains=64, ladder=2000, store_trace=True
+    )
+    return [sampler.run(jax.random.key(seed), SWITCH_X, SWITCH_Y) for seed in range(4)]
+
+
+@pytest.mark.slow
+def test_regression_switch_acceptance(switch_runs):
+    for result in switch_runs:
+        per_rung = np.asarray(result.trace["acceptance"]).mean(axis=1)
+        assert per_rung.min() >= 0.3, per_rung.min()
+
+
+@pytest.mark.slow
+def test_regression_switch_log_bf(switch_runs):
+    truth = switch_log_bf()
+    for result in switch_runs:
+        within(result.estimates["ti"], truth)
+        assert float(result.estimates["ti"][1]) < 0.1, result.estimates["ti"]

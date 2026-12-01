@@ -23,6 +23,9 @@ until a release contains the SMC fixes merged after 1.7.1.
   (`result.first_round` keeps the first). `adapt=False` gives one linear sweep.
 - `ThermodynamicIntegration.init_sweep`, `sweep_fn`, and `finish_sweep` run a TI sweep
   in chunks; the `SweepState` between chunks can be pickled to resume it.
+- `ThermodynamicIntegration` interpolates the metric between pilots as a precision,
+  linear in $\beta$. The log-linear interpolation it replaces gave too wide a metric
+  where the posterior narrows fast in $\beta$, and chains stopped accepting there.
 - `ThermodynamicIntegration` with a `reference` no longer needs `init`: the first
   pilot adapts at $\beta = 0$, the reference posterior, starting from the reference's
   prior.

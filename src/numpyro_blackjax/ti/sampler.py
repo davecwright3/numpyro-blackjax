@@ -76,13 +76,14 @@ class ThermodynamicIntegration:
        step size, a diagonal inverse mass matrix and a trajectory length.
     2. **Sweep** (:meth:`run`). Half the chains go up the ladder from the
        :math:`\beta=0` pilot's states and half go down from the
-       :math:`\beta=1` pilot's, one HMC transition per rung. Each chain's
-       settings are interpolated linearly in :math:`\beta` on a log scale
-       between pilots. All chains take the same, jittered number of leapfrog
-       steps: the larger direction's trajectory length over step size. Moving
-       to a new :math:`\beta` recomputes the log density and gradient; with
-       the settings frozen, each transition leaves :math:`\pi_\beta`
-       invariant. :math:`\Delta` is recorded after each transition.
+       :math:`\beta=1` pilot's, one HMC transition per rung. Between pilots,
+       each chain's step size and trajectory length are interpolated linearly
+       in :math:`\beta` on a log scale, and its inverse mass matrix as a
+       precision, linear in :math:`\beta`. All chains take the same, jittered
+       number of leapfrog steps: the larger direction's trajectory length over
+       step size. Moving to a new :math:`\beta` recomputes the log density and
+       gradient; with the settings frozen, each transition leaves
+       :math:`\pi_\beta` invariant. :math:`\Delta` is recorded after each transition.
     3. **Estimates.** ``ti``: the mean of the upward and downward per-chain
        trapezoid integrals of :math:`\Delta`, reported as ``log_Z``. ``ais``:
        annealed importance sampling from the upward chains' log weights. ``bar``:

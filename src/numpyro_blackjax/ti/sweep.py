@@ -82,12 +82,18 @@ def _interp(beta, pilots, values):
 def interpolate_settings(tuning: Tuning, beta):
     """Step size, diagonal inverse mass and trajectory length at ``beta``.
 
-    Each is interpolated linearly in beta on a log scale between the pilots,
-    so it equals the pilot value at a pilot beta and lies between neighbors.
+    Step size and trajectory length are interpolated linearly in beta on a
+    log scale between the pilots. The inverse mass is interpolated as a
+    precision, ``1 / imm`` linear in beta: the Hessian of
+    ``log p_ref + beta * Delta`` is affine in beta at every point, so the
+    posterior precision is close to affine in beta. A log-linear variance is
+    too wide where the posterior narrows fast between two pilots, and chains
+    stop accepting there. Each setting equals the pilot value at a pilot beta
+    and lies between neighbors.
     """
     betas = tuning.betas
     step = _interp(beta, betas, tuning.step_size)
-    imm = jax.vmap(lambda v: _interp(beta, betas, v), in_axes=1)(
+    imm = 1.0 / jax.vmap(lambda v: jnp.interp(beta, betas, 1.0 / v), in_axes=1)(
         tuning.inverse_mass_matrix
     )
     length = _interp(beta, betas, tuning.trajectory_length)
