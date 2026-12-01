@@ -129,10 +129,12 @@ class ThermodynamicIntegration:
         direction is the paper's setup, but then the ``ti`` error is NaN; at
         least 16 is recommended.
     ladder
-        A number of rungs, or an array such as :func:`ladder_linear`,
-        :func:`ladder_power` or :func:`ladder_sigmoid` give: strictly
-        increasing from 0 to 1. A number of rungs is placed adaptively unless
-        ``adapt=False``; an array is used as given.
+        A number of rungs, or any 1-D array of at least 2 :math:`\beta`
+        values that starts at exactly 0, ends at exactly 1, and is strictly
+        increasing. :func:`ladder_linear`, :func:`ladder_power`, and
+        :func:`ladder_sigmoid` build common ladders. Any other array raises
+        ``ValueError``. A number of rungs is placed adaptively unless
+        ``adapt=False``; an array is swept as given.
     adapt
         With an integer ``ladder``, run a linear first round and return a
         second round on a Neyman ladder of ``ladder`` rungs (default True).

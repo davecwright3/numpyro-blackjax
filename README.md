@@ -19,6 +19,20 @@ The results work with NumPyro's tools:
 
 The package is alpha. The API may change.
 
+## Contents
+
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Choosing a sampler](#choosing-a-sampler)
+- [ThermodynamicIntegration](#thermodynamicintegration)
+- [ChEES](#chees)
+- [AdjustedMCLMC](#adjustedmclmc)
+- [TemperedSMC](#temperedsmc)
+- [NestedSampling](#nestedsampling)
+- [ArviZ](#arviz)
+- [Examples and benchmarks](#examples-and-benchmarks)
+- [License](#license)
+
 ## Install
 
 The package needs SMC fixes that Blackjax merged after its 1.7.1 release. It pins
@@ -62,12 +76,10 @@ from numpyro_blackjax import ChEES, TemperedSMC
 
 jax.config.update("jax_enable_x64", True)
 
-
 def model(y):
     mu = numpyro.sample("mu", dist.Normal(0.0, 3.0))
     sigma = numpyro.sample("sigma", dist.HalfNormal(2.0))
     numpyro.sample("y", dist.Normal(mu, sigma), obs=y)
-
 
 y = jnp.array([0.3, -1.2, 2.1, 0.8, 1.5])
 
@@ -106,6 +118,9 @@ draws.
 | A heavy likelihood on a CPU | NumPyro NUTS with parallel chains |
 
 ## ThermodynamicIntegration
+
+<details>
+<summary>How a run works, the estimates, ladders, Bayes factors, rounds, and chunked sweeps</summary>
 
 `ThermodynamicIntegration` follows Malnati, Kralj & Olum,
 [*Adaptive Model-Switch Thermodynamic Integration: A Bayes Factor Estimator*](https://arxiv.org/abs/2610.24354)
@@ -160,14 +175,17 @@ and 16 seeds per setting (`benchmarks/results/2026-11-27_ti-lag`):
 
 ### The ladder
 
-`ladder` is a number of rungs, or an array from `ladder_linear`, `ladder_power` or
-`ladder_sigmoid`.
+`ladder` is a number of rungs or your own array of $\beta$ values.
 
+- An array must be 1-D, with at least 2 rungs. It must start at exactly 0, end at
+  exactly 1, and be strictly increasing; otherwise `ThermodynamicIntegration` raises
+  `ValueError`. `ladder_linear`, `ladder_power`, and `ladder_sigmoid` build common
+  ladders, but any array that meets these conditions works.
 - A number of rungs is adaptive by default. `run` sweeps a linear ladder of
   `first_rungs` rungs (250, clipped to `ladder`), places `ladder` rungs with
   `neyman_ladder`, and sweeps those with the same tuning. It returns the second round,
   with the first in `result.first_round`.
-- An array ladder is used as given.
+- An array ladder is swept as given, with no adaptive first round.
 - `adapt=False` gives one sweep on the linear ladder.
 
 `neyman_ladder` makes the rung density proportional to the standard deviation of the
@@ -234,7 +252,12 @@ result = ti.finish_sweep(state, y)  # ti.run(key, y, tuning=tuning) with adapt=F
 - The state holds arrays only, including the ladder and the tuning.
 - After a resume in a new process, make a new `step` with the same model arguments.
 
+</details>
+
 ## ChEES
+
+<details>
+<summary>Benchmarks, warmup, options, number of chains, and compilation time</summary>
 
 All chains run the same number of leapfrog steps per transition, so thousands of chains
 run as one batched computation.
@@ -311,7 +334,12 @@ export JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS=0.5
 On a GPU, `XLA_FLAGS=--xla_gpu_autotune_level=0` also skips 2 to 3 s of autotuning for
 each new matrix shape.
 
+</details>
+
 ## AdjustedMCLMC
+
+<details>
+<summary>What it shares between chains and how it compares with ChEES</summary>
 
 `AdjustedMCLMC` runs Blackjax's `adjusted_mclmc_dynamic` kernel on many chains.
 
@@ -324,7 +352,12 @@ On the benchmarks it needed 1.4 to 1.8 times fewer gradients per effective sampl
 ChEES. Each chain draws its own number of steps, though, and vectorised chains wait for
 the longest. It was up to 7 times slower than ChEES per second on small models.
 
+</details>
+
 ## TemperedSMC
+
+<details>
+<summary>The move, Bayes factors between models, and limits</summary>
 
 At each temperature `TemperedSMC` reweights, resamples, tunes an HMC move on the
 particles, and moves them. The final particles are equally weighted.
@@ -383,7 +416,12 @@ and every run loses it.
 
 Agreement between independent runs cannot detect a mode that every run missed.
 
+</details>
+
 ## NestedSampling
+
+<details>
+<summary>Usage and how it compares with TemperedSMC</summary>
 
 ```python
 from numpyro_blackjax import NestedSampling
@@ -399,7 +437,12 @@ On the two-mode benchmarks (`benchmarks/results/nested_sampling.txt`), the log Z
 between runs was 0.05 to 0.40, against 0.03 to 0.05 for `TemperedSMC` with the global
 move. Use it as an independent check.
 
+</details>
+
 ## ArviZ
+
+<details>
+<summary>Converting results to an ArviZ DataTree</summary>
 
 Every result except `TIResult` converts to an ArviZ `DataTree` through
 `arviz.from_numpyro`, with every keyword it takes. `TIResult` holds no posterior draws.
@@ -425,6 +468,8 @@ The other results convert like this:
   weight once and gives them as one chain, as NumPyro's jaxns sampler does with
   `get_samples(..., group_by_chain=True)`. Repeated points are exact copies, so ArviZ's
   effective sample size overstates the information in them.
+
+</details>
 
 ## Examples and benchmarks
 
