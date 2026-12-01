@@ -431,7 +431,9 @@ class ThermodynamicIntegration:
         :meth:`tune` made from the first of ``jax.random.split(rng_key, 3)``.
 
         Raises ``ValueError`` if :math:`\\Delta` was not finite at any rung,
-        naming the rungs: any estimate would then be meaningless.
+        naming the rungs: any estimate would then be meaningless. Warns
+        (``RuntimeWarning``) if the mean acceptance of either direction fell
+        below 0.1 at any rung, with the :math:`\\beta` range of those rungs.
         """
         tune_key, first_key, second_key = jax.random.split(rng_key, 3)
         if tuning is None:

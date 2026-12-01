@@ -155,6 +155,10 @@ result.gap  # downward minus upward TI
 - `gap` is downward minus upward TI. A gap many errors wide means the chains lag behind
   $\beta$ (thermic lag). Use more rungs.
 
+A run warns (`RuntimeWarning`) if the mean HMC acceptance of either direction falls below
+0.1 at any rung. Chains that stop accepting freeze, and frozen chains can bias every
+estimate. The warning gives the $\beta$ range; add pilots there with `pilot_betas`.
+
 The `ti` error comes from the spread of the per-chain integrals:
 
 - It is NaN with one chain per direction (`num_chains=2`).

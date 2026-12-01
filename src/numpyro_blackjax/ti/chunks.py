@@ -9,6 +9,7 @@ returns over every step, and :func:`finish`. The sampler's ``init_sweep`` and
 from __future__ import annotations
 
 import functools
+import warnings
 
 import jax
 import jax.numpy as jnp
@@ -21,6 +22,9 @@ from numpyro_blackjax.ti import estimators
 from numpyro_blackjax.ti.sweep import SweepState, new_state, record_last
 
 __all__ = ["finish", "start"]
+
+LOW_ACCEPTANCE = 0.1
+"""A rung whose mean acceptance over a direction's chains is below this warns."""
 
 
 def start(betas, num_chains, keep_trace, rng_key, tuning: Tuning, dim) -> SweepState:
@@ -70,6 +74,7 @@ def finish(
         )
     tuning = state.tuning if tuning is None else tuning
     m = state.position.shape[0] // 2
+    _warn_low_acceptance(np.asarray(state.acceptance), np.asarray(betas), m)
     sums = state.ti_sum.reshape(2, m)
     log_weights = state.log_weight.reshape(2, m)
     ti = estimators.ti_estimate(sums[0], sums[1])
@@ -102,3 +107,28 @@ def finish(
         trace=trace,
         model_call=model_call,
     )
+
+
+def _warn_low_acceptance(acceptance, betas, chains_per_direction) -> None:
+    """Warn once if any rung's mean acceptance is below ``LOW_ACCEPTANCE``.
+
+    ``acceptance`` has shape (2, n): direction (up, down) by rung.
+    """
+    parts = []
+    for direction, name in enumerate(("upward", "downward")):
+        low = np.flatnonzero(acceptance[direction] < LOW_ACCEPTANCE)
+        if low.size:
+            parts.append(
+                f"{name}: {low.size} rungs between beta = {betas[low[0]]:.4g} and "
+                f"{betas[low[-1]]:.4g}, lowest {acceptance[direction, low].min():.2f}"
+            )
+    if parts:
+        warnings.warn(
+            f"ThermodynamicIntegration: mean HMC acceptance fell below "
+            f"{LOW_ACCEPTANCE} at some rungs ({'; '.join(parts)}), with "
+            f"{chains_per_direction} chains per direction. Chains that stop "
+            "accepting freeze and can bias the estimates. Add pilots in that "
+            "beta range (pilot_betas).",
+            RuntimeWarning,
+            stacklevel=4,
+        )

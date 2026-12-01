@@ -8,6 +8,7 @@ have a false-failure rate of about 6e-5 each for a calibrated error.
 import os
 import subprocess
 import sys
+import warnings
 
 import jax
 import jax.numpy as jnp
@@ -815,3 +816,47 @@ def test_regression_switch_log_bf(switch_runs):
     for result in switch_runs:
         within(result.estimates["ti"], truth)
         assert float(result.estimates["ti"][1]) < 0.1, result.estimates["ti"]
+
+
+def wide_step_tuning(sampler, y):
+    """The sampler's own tuning with step sizes 10 times too long, so almost no
+    proposal is accepted (devnotes/specs/2026-12-01-ti-acceptance-warning.md)."""
+    tuning = sampler.tune(jax.random.key(0), y)
+    return tuning._replace(step_size=10.0 * tuning.step_size)
+
+
+def test_acceptance_warning():
+    y = data(2)
+    sampler = ThermodynamicIntegration(
+        gaussian_model, num_chains=16, ladder=50, adapt=False
+    )
+    tuning = wide_step_tuning(sampler, y)
+    with pytest.warns(RuntimeWarning, match="acceptance") as record:
+        sampler.run(jax.random.key(1), y, tuning=tuning)
+    message = str(record[0].message)
+    assert "beta" in message and "8 chains per direction" in message, message
+
+
+def test_acceptance_warning_chunks():
+    y = data(2)
+    sampler = ThermodynamicIntegration(
+        gaussian_model, num_chains=16, ladder=50, adapt=False
+    )
+    tuning = wide_step_tuning(sampler, y)
+    state = sampler.init_sweep(jax.random.key(1), y, tuning=tuning)
+    state = sampler.sweep_fn(y)(state, 50)
+    with pytest.warns(RuntimeWarning, match="acceptance"):
+        sampler.finish_sweep(state, y)
+
+
+@pytest.mark.slow
+def test_regression_switch_no_warning():
+    sampler = ThermodynamicIntegration(
+        switch_full, reference=switch_null, num_chains=64, ladder=2000
+    )
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        for seed in range(4):
+            sampler.run(jax.random.key(seed), SWITCH_X, SWITCH_Y)
+    messages = [str(w.message) for w in record if "acceptance" in str(w.message)]
+    assert not messages, messages
