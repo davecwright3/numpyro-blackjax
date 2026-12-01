@@ -1,7 +1,7 @@
 [project]
 name = "numpyro-blackjax"
 version = "0.1.0"
-description = "Blackjax samplers (ChEES, adjusted MCLMC, tempered SMC, nested sampling) for NumPyro models"
+description = "Blackjax samplers (thermodynamic integration, ChEES, adjusted MCLMC, tempered SMC, nested sampling) for NumPyro models"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -65,7 +65,7 @@ pyarrow = "*"
 [tool.pixi.feature.gpu.pypi-dependencies]
 jax = { version = "*", extras = ["cuda13"] }
 
-# Upstream Discovery for examples/pta/curn_bayes_factor.py.
+# Upstream Discovery for examples/pta/hd_bayes_factor.py.
 [tool.pixi.feature.discovery.pypi-dependencies]
 discovery = { git = "https://github.com/nanograv/discovery", rev = "18ab4c010b2e8e09eb81fdb145b296da024659fa" }
 

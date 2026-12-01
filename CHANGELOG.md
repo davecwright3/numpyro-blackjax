@@ -11,8 +11,8 @@ until a release contains the SMC fixes merged after 1.7.1.
 - `IndependenceProposal`: your own proposal mixed into the global move.
 - `NestedSampling`, a wrapper of Blackjax's nested slice sampler.
 - `ThermodynamicIntegration`: log evidences and log Bayes factors from forward and
-  backward HMC sweeps over a dense, fixed ladder (Malnati et al.), with TI, AIS and BAR
-  estimates from the same run, and `ladder_linear`, `ladder_power` and `ladder_sigmoid`.
+  backward HMC sweeps over a dense, fixed ladder (Malnati et al.), with TI, AIS, and BAR
+  estimates from the same run, and `ladder_linear`, `ladder_power`, and `ladder_sigmoid`.
   The `ti` error comes from the spread over chains, and it is NaN with one chain per
   direction.
 - `neyman_ladder` places rungs by the spread of the TI integrand (Malnati et al.
@@ -21,9 +21,12 @@ until a release contains the SMC fixes merged after 1.7.1.
 - `ThermodynamicIntegration` with a number of rungs adapts its ladder by default: a
   linear round of `first_rungs` (250) rungs, then a Neyman round of the requested size
   (`result.first_round` keeps the first). `adapt=False` gives one linear sweep.
-- `ThermodynamicIntegration.init_sweep`, `sweep_fn` and `finish_sweep` run a TI sweep
+- `ThermodynamicIntegration.init_sweep`, `sweep_fn`, and `finish_sweep` run a TI sweep
   in chunks; the `SweepState` between chunks can be pickled to resume it.
-- Removed `LAPS`, `MEADS` and `PersistentSMC`, which did not beat `ChEES` or
+- `ThermodynamicIntegration` with a `reference` no longer needs `init`: the first
+  pilot adapts at $\beta = 0$, the reference posterior, starting from the reference's
+  prior.
+- Removed `LAPS`, `MEADS`, and `PersistentSMC`, which did not beat `ChEES` or
   `TemperedSMC` on the benchmarks. The git tag `archive/laps-meads-persistent` has
   their code.
 - Removed `prior_factor_sites` and the `infer={"smc_role": "prior"}` tag. Every
