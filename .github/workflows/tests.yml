@@ -1,0 +1,48 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAX_PLATFORMS: cpu
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx run ruff==0.17.5 check src tests examples
+      - run: pipx run ruff==0.17.5 format --check src tests examples
+
+  test:
+    name: ${{ matrix.tier }} tier
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tier: fast
+            command: pixi run cov -m "not slow"
+          - tier: correctness
+            command: pixi run pytest -m slow
+    steps:
+      - uses: actions/checkout@v7
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.86.0
+          cache: true
+      # Compiled XLA functions, about half of the test time cold. A new key each run
+      # saves the cache; restore-keys picks up the latest for this lockfile.
+      - uses: actions/cache@v6
+        with:
+          path: .cache/jax
+          key: jax-${{ matrix.tier }}-${{ hashFiles('pixi.lock') }}-${{ github.run_id }}
+          restore-keys: jax-${{ matrix.tier }}-${{ hashFiles('pixi.lock') }}-
+      - run: ${{ matrix.command }}
