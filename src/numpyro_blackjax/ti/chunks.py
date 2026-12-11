@@ -78,6 +78,11 @@ def finish(
     sums = state.ti_sum.reshape(2, m)
     log_weights = state.log_weight.reshape(2, m)
     ti = estimators.ti_estimate(sums[0], sums[1])
+    ti_error_method = "chains"
+    if m == 1:  # with one chain, delta_mean is the chain's Delta
+        errors = estimators.groups_error(betas, state.delta_mean)
+        ti = (ti[0], 0.5 * jnp.sqrt(jnp.sum(errors**2)))
+        ti_error_method = "groups"
     gap = (jnp.mean(sums[1]) - jnp.mean(sums[0]), 2.0 * ti[1])
     estimates = {
         "ti": ti,
@@ -93,6 +98,7 @@ def finish(
         estimates=estimates,
         log_Z=ti[0],
         log_Z_err=ti[1],
+        ti_error_method=ti_error_method,
         gap=gap,
         delta_mean=state.delta_mean,
         delta_var=state.delta_var,

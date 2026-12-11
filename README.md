@@ -159,16 +159,17 @@ A run warns (`RuntimeWarning`) if the mean HMC acceptance of either direction fa
 0.1 at any rung. Chains that stop accepting freeze, and frozen chains can bias every
 estimate. The warning gives the $\beta$ range; add pilots there with `pilot_betas`.
 
-The `ti` error comes from the spread of the per-chain integrals:
+The `ti` error depends on the number of chains; `result.ti_error_method` names it.
 
-- It is NaN with one chain per direction (`num_chains=2`).
-- With few chains it rests on few degrees of freedom. Use at least 16 chains (8 per
-  direction) for an error bar.
-- It does not include lag bias. Check `gap` for that.
-
-The paper ran one chain per direction and estimated the error from the spread of $\Delta$
-in groups of consecutive rungs along the ladder. This package does not compute that error,
-so with `num_chains=2` the `ti` error is NaN.
+- With two or more chains per direction (`"chains"`), it comes from the spread of the
+  per-chain integrals. With few chains it rests on few degrees of freedom: use at least 16
+  chains (8 per direction), and on a GPU 256 or more, with about $10^4$ rungs.
+- With one chain per direction (`num_chains=2`, `"groups"`), it is the paper's error
+  (Sec. 5.1-5.2): the spread of $\Delta$ in 10 groups of consecutive rungs along each
+  sweep. This setup suits a CPU, with about $10^5$ rungs. On the toy model and the 20-D
+  Gaussian of `tests/test_ti.py` it was calibrated or slightly conservative from 4000 to
+  $10^5$ rungs (`benchmarks/results/2026-12-11_ti-paper-rungs-*`).
+- Neither includes lag bias. Check `gap` for that.
 
 Compare `bar` with `log_Z`. On the 20-D Gaussian of `tests/test_ti.py`, with 64 chains
 and 16 seeds per setting (`benchmarks/results/2026-11-27_ti-lag`):

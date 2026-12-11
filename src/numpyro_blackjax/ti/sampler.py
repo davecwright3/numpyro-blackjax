@@ -91,16 +91,21 @@ class ThermodynamicIntegration:
        downward minus upward TI. A gap many errors wide means the chains lag
        behind :math:`\beta` ("thermic lag"); use more rungs.
 
-    The ``ti`` error comes from the spread of the per-chain integrals: half
-    the root sum of the two directions' variances of the mean over chains. It
-    measures the scatter of the estimate, not lag bias; check ``gap`` for
-    that. With one chain per direction it is NaN (and so is the ``gap``
-    error). With m chains per direction the error rests on m - 1 degrees of
-    freedom per direction, so it is itself uncertain for small m; use at
-    least 16 chains (8 per direction) for an error bar. This departs from the
-    paper (Sec. 5.1-5.2), which ran one chain per direction and estimated the
-    error from groups of consecutive rungs along the ladder; this package
-    does not compute that error.
+    Two setups give a ``ti`` error (``result.ti_error_method`` names it):
+
+    - Many chains (at least 16, 8 per direction; on a GPU 256 or more) and
+      about :math:`10^4` rungs: ``"chains"``, half the root sum of the two
+      directions' variances of the mean of the per-chain integrals. With m
+      chains per direction it rests on m - 1 degrees of freedom per
+      direction, so it is itself uncertain for small m.
+    - One chain per direction (``num_chains=2``), on a CPU, and about
+      :math:`10^5` rungs: ``"groups"``, the paper's error (Sec. 5.1-5.2)
+      from the spread of :math:`\Delta` in 10 groups of consecutive rungs
+      along the sweep (:func:`~numpyro_blackjax.ti.estimators.groups_error`).
+      On the paper's toy model and a 20-D Gaussian it was calibrated or
+      slightly conservative from 4000 to :math:`10^5` rungs.
+
+    Neither error includes lag bias; check ``gap`` for that.
 
     By default, a ladder given as a number of rungs ``n`` is adaptive
     (Malnati et al. Sec. 3.4): :meth:`run` sweeps a linear ladder of
@@ -126,8 +131,9 @@ class ThermodynamicIntegration:
         first pilot starts from the reference's prior; see :meth:`tune`.
     num_chains
         All chains, even and at least 2: half go up and half go down. One per
-        direction is the paper's setup, but then the ``ti`` error is NaN; at
-        least 16 is recommended.
+        direction is the paper's setup, with the ``ti`` error from groups of
+        rungs; with more, the error comes from the spread over chains and at
+        least 16 are recommended.
     ladder
         A number of rungs, or any 1-D array of at least 2 :math:`\beta`
         values that starts at exactly 0, ends at exactly 1, and is strictly

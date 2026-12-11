@@ -229,15 +229,73 @@ def test_log_evidence_gaussian():
     assert result.trace is None
 
 
+def groups_error_by_hand(betas, delta, num_groups=10):
+    """The paper's error for one direction, written out in numpy."""
+    betas, delta = np.asarray(betas), np.asarray(delta)
+    gaps = np.diff(betas)
+    w = 0.5 * (np.append(gaps, 0.0) + np.insert(gaps, 0, 0.0))
+    sd = np.concatenate(
+        [
+            np.full(len(g), np.std(g, ddof=1))
+            for g in np.array_split(delta, min(num_groups, delta.size))
+        ]
+    )
+    return np.sqrt(np.sum(w**2 * sd**2))
+
+
+def test_groups_error_known_answer():
+    # spec 2026-12-11-ti-paper-error-one-chain, criterion 1: 40 rungs in 10
+    # groups of 4; group g is offset_g + a_g * (-1, 1, -1, 1), whose sd (ddof 1)
+    # is a_g * sqrt(4/3)
+    betas = np.asarray(ladder_power(40, 0.4))
+    gaps = np.diff(betas)
+    w = 0.5 * (np.append(gaps, 0.0) + np.insert(gaps, 0, 0.0))
+    pattern = np.array([-1.0, 1.0, -1.0, 1.0])
+    delta, expected = [], []
+    for a, offset in ((np.arange(1.0, 11.0), 5.0), (np.linspace(0.1, 3.0, 10), -2.0)):
+        delta.append(
+            np.concatenate([offset * g + a_g * pattern for g, a_g in enumerate(a)])
+        )
+        sd = np.repeat(a * np.sqrt(4.0 / 3.0), 4)
+        expected.append(np.sqrt(np.sum(w**2 * sd**2)))
+    got = estimators.groups_error(jnp.asarray(betas), jnp.asarray(np.stack(delta)))
+    np.testing.assert_allclose(np.asarray(got), expected, rtol=1e-12)
+    # rungs that do not divide into 10 groups: np.array_split's group sizes
+    betas = np.asarray(ladder_power(43, 0.4))
+    delta = np.sin(np.arange(2 * 43.0) ** 1.5).reshape(2, 43)
+    got = estimators.groups_error(jnp.asarray(betas), jnp.asarray(delta))
+    expected = [groups_error_by_hand(betas, d) for d in delta]
+    np.testing.assert_allclose(np.asarray(got), expected, rtol=1e-12)
+
+
 def test_one_chain_per_direction():
-    # 1, 4: one chain per direction gives the estimate with a NaN error, and
-    # no trace unless asked for
+    # spec 2026-12-11-ti-paper-error-one-chain, criterion 2: one chain per
+    # direction reports the paper's error from 10 groups of rungs, and no trace
+    # unless asked for
     sampler, y, _ = case5(num_chains=2, ladder=200, pilot_num_warmup=60)
     result = sampler.run(jax.random.key(0), y)
     value, error = result.estimates["ti"]
-    assert np.isfinite(float(value)) and np.isnan(float(error))
-    assert np.isnan(float(result.log_Z_err)) and np.isnan(float(result.gap[1]))
+    assert np.isfinite(float(value)) and np.isfinite(float(error)) and float(error) > 0
+    assert result.ti_error_method == "groups"
+    by_hand = [groups_error_by_hand(result.betas, d) for d in result.delta_mean]
+    np.testing.assert_allclose(
+        float(error), 0.5 * np.sqrt(np.sum(np.square(by_hand))), rtol=1e-12
+    )
+    assert float(result.log_Z_err) == float(error)
+    np.testing.assert_allclose(float(result.gap[1]), 2 * float(error), rtol=1e-12)
     assert result.trace is None
+
+
+def test_few_chains_use_chains():
+    # spec 2026-12-11-ti-paper-error-one-chain, criterion 3: two chains per
+    # direction keep the spread over chains
+    result = ThermodynamicIntegration(gaussian_model, **SMALL).run(
+        jax.random.key(0), data(2)
+    )
+    assert result.ti_error_method == "chains"
+    up, down = np.asarray(result.ti_sums)
+    expected = 0.5 * np.sqrt(np.var(up, ddof=1) / 2 + np.var(down, ddof=1) / 2)
+    np.testing.assert_allclose(float(result.estimates["ti"][1]), expected, rtol=1e-12)
 
 
 def test_ti_error_formula():
@@ -278,6 +336,32 @@ def test_error_calibration():
         z.append((float(value) - log_Z) / float(error))
     print(f"sd of z over 32 seeds: {np.std(z, ddof=1):.3f}; mean z {np.mean(z):.3f}")
     assert 0.7 <= np.std(z, ddof=1) <= 1.4, z
+
+
+@pytest.mark.benchmark
+def test_groups_error_calibration():
+    # spec 2026-12-11-ti-paper-error-one-chain, criterion 4: one chain per
+    # direction on the toy model switch, 20000 linear rungs, tuning fixed from
+    # seed 1 (as benchmarks/ti_paper_rungs.py), sweeps from seeds 32-63. The
+    # matching run measured 0.74; with 32 seeds the 95% interval is about +-0.2.
+    init = compile_model(toy_model_a).sample_prior(jax.random.key(0), 1)
+    sampler = ThermodynamicIntegration(
+        toy_model_b, toy_model_a, num_chains=2, ladder=ladder_linear(20_000)
+    )
+    tune_key, _ = jax.random.split(jax.random.key(1))
+    tuning = sampler.tune(tune_key, init=init)
+    values, errors = [], []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # one chain: low acceptance
+        for seed in range(32, 64):
+            key = jax.random.fold_in(jax.random.split(jax.random.key(seed))[1], 2)
+            result = sampler.run(key, tuning=tuning)
+            assert result.ti_error_method == "groups"
+            values.append(float(result.estimates["ti"][0]))
+            errors.append(float(result.estimates["ti"][1]))
+    ratio = np.std(values, ddof=1) / np.sqrt(np.mean(np.square(errors)))
+    print(f"groups: sd of ti over 32 seeds / RMS error = {ratio:.3f}")
+    assert 0.6 <= ratio <= 1.5, ratio
 
 
 @pytest.mark.benchmark

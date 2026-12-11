@@ -350,13 +350,18 @@ class TIResult:
         The ladder, ``(num_rungs,)``.
     estimates
         ``{name: (value, error)}`` for ``"ti"``, ``"ais"`` and ``"bar"``. The
-        TI error is the spread over chains, the AIS error a bootstrap over
-        chains, and the BAR error the asymptotic one of Shirts et al. (2003).
+        TI error is described by ``ti_error_method``, the AIS error is a
+        bootstrap over chains, and the BAR error the asymptotic one of Shirts
+        et al. (2003). The AIS and BAR errors are NaN with one chain per
+        direction.
     log_Z, log_Z_err
-        The ``"ti"`` estimate and its error, from the spread of the
-        per-chain integrals. The error is NaN with one chain per direction,
-        and it does not include lag bias: check ``gap`` and use more rungs if
-        it is many errors wide.
+        The ``"ti"`` estimate and its error. The error does not include lag
+        bias: check ``gap`` and use more rungs if it is many errors wide.
+    ti_error_method
+        ``"chains"``: the TI error comes from the spread of the per-chain
+        integrals (two or more chains per direction). ``"groups"``: from the
+        spread of :math:`\Delta` in 10 groups of consecutive rungs along the one
+        chain per direction (Malnati et al. Sec. 5.1-5.2).
     gap
         ``(value, error)``: downward minus upward TI mean. A gap many
         errors wide means the chains lag behind :math:`\beta`; use more rungs.
@@ -398,6 +403,7 @@ class TIResult:
     estimates: dict
     log_Z: jax.Array
     log_Z_err: jax.Array
+    ti_error_method: str
     gap: tuple
     delta_mean: jax.Array
     delta_var: jax.Array

@@ -8,16 +8,19 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jax.scipy.special import logsumexp
 
 __all__ = [
     "ais_estimate",
     "bar_estimate",
+    "groups_error",
     "ti_estimate",
     "trapezoid_weights",
 ]
 
 BOOTSTRAP_RESAMPLES = 1000
+NUM_GROUPS = 10
 BAR_BISECTIONS = 200
 
 
@@ -40,6 +43,34 @@ def ti_estimate(sums_up, sums_down):
         return value, jnp.full((), jnp.nan, value.dtype)
     up, down = (jnp.std(s, ddof=1) / jnp.sqrt(s.shape[0]) for s in (sums_up, sums_down))
     return value, 0.5 * jnp.sqrt(up**2 + down**2)
+
+
+def groups_error(betas, delta):
+    r"""Each direction's TI error from groups of rungs along one chain.
+
+    The error of Malnati et al. (arXiv 2610.24354, Sec. 5.1-5.2) for one chain
+    per direction. Split the rungs into ``min(10, num_rungs)`` runs of
+    consecutive rungs of near-equal size (as ``np.array_split``), take
+    :math:`\sigma_g`, the standard deviation (ddof 1) of :math:`\Delta` over
+    the rungs of run :math:`g`, and return
+    :math:`\sqrt{\sum_j w_j^2 \sigma_{g(j)}^2}` with :math:`w_j` the
+    trapezoid weights. No detrending and no autocorrelation factor.
+
+    ``delta`` is ``(2, num_rungs)``; returns ``(2,)``.
+    """
+    n = betas.shape[0]
+    groups = np.array_split(np.arange(n), min(NUM_GROUPS, n))
+    sd = jnp.concatenate(
+        [
+            jnp.broadcast_to(
+                jnp.std(delta[:, g], axis=1, ddof=1, keepdims=True), (2, g.size)
+            )
+            for g in groups
+        ],
+        axis=1,
+    )
+    w = trapezoid_weights(betas)
+    return jnp.sqrt(jnp.sum(w**2 * sd**2, axis=1))
 
 
 def ais_estimate(log_weights, rng_key, num_resamples: int = BOOTSTRAP_RESAMPLES):
