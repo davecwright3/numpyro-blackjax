@@ -58,6 +58,8 @@ picks the newest Python it finds; the fast test tier passes on 3.14.
 tier, and `pytest -m benchmark` the benchmark tests. The tests keep JAX's compiled
 functions in `.cache/jax` (set `JAX_COMPILATION_CACHE_DIR` to move it); with that cache
 warm, the fast tier takes about 3 minutes on 4 CPU cores, against 8 minutes cold.
+`pixi run cov` runs the fast and correctness tiers with line and branch coverage
+(`pytest --cov`; extra pytest arguments go after it).
 
 JAX installs CPU-only. For a GPU, install the CUDA build of JAX. `pixi install -e gpu`
 does this.
