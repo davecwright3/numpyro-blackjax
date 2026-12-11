@@ -113,9 +113,10 @@ class ThermodynamicIntegration:
     :func:`~numpyro_blackjax.neyman_ladder` (density proportional to the
     spread of :math:`\Delta`), and sweeps those with the same tuning. On a
     20-D Gaussian (64 chains, 16 seeds), a 250-rung first round and a
-    1000-rung second round gave a gap of 8.0 against 28.7 for 1000 linear
-    rungs, and TI bias consistent with zero (-0.05 +- 0.06 against
-    -0.34 +- 0.14) (benchmarks/results/2026-11-27_ti-neyman). Pass
+    1000-rung second round gave a gap of 1.7 against 5.3 for 1000 linear
+    rungs and a TI spread over seeds of 0.18 against 0.28; the TI bias was
+    consistent with zero in both (-0.04 +- 0.04 and -0.01 +- 0.07)
+    (benchmarks/results/2026-12-11_ti-neyman-rerun). Pass
     ``adapt=False`` for one sweep on the linear ladder, or pass an array
     ladder, which is always used as given.
 

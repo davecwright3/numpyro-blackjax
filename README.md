@@ -172,11 +172,15 @@ The `ti` error depends on the number of chains; `result.ti_error_method` names i
 - Neither includes lag bias. Check `gap` for that.
 
 Compare `bar` with `log_Z`. On the 20-D Gaussian of `tests/test_ti.py`, with 64 chains
-and 16 seeds per setting (`benchmarks/results/2026-11-27_ti-lag`):
+and 16 seeds per setting (`benchmarks/results/2026-12-11_ti-lag-rerun`):
 
-- From 1000 linear rungs on, BAR's bias was consistent with zero, while TI was still up to
-  0.9 below the truth.
-- On 250 linear rungs both were biased: BAR by 2 to 3 and TI by 6 to 7.
+- On 250 linear rungs, TI was 0.56 ± 0.20 below the truth at the tuned trajectory length
+  and 1.97 ± 0.61 below with 16 times longer trajectories. BAR was within 2 standard
+  errors of the truth.
+- On 1000 linear rungs, TI was 0.08 to 0.19 below the truth (−0.16 ± 0.06 at the tuned
+  length), while BAR's bias was consistent with zero.
+- From 4000 linear rungs, or 250 rungs of a power ladder (`ladder_power(n, 0.3)`), both
+  were within 0.1 of the truth.
 
 ### The ladder
 
@@ -200,12 +204,12 @@ and both directions. The paper's 1000-rung pilot also had 10 groups, of 100 rung
 the default 250-rung first round gives groups of 25 rungs. A floor keeps every region at
 least 0.1 of the mean density.
 
-On the same 20-D Gaussian (`benchmarks/results/2026-11-27_ti-neyman`, 16 seeds):
+On the same 20-D Gaussian (`benchmarks/results/2026-12-11_ti-neyman-rerun`, 16 seeds):
 
-| Ladder | TI bias | Gap |
-|---|---|---|
-| 250 linear rungs, then 1000 Neyman rungs (the default) | -0.05 ± 0.06 | 8.0 |
-| 1000 linear rungs | -0.34 ± 0.14 | 28.7 |
+| Ladder | TI bias | TI spread over seeds | Gap |
+|---|---|---|---|
+| 250 linear rungs, then 1000 Neyman rungs (the default) | -0.04 ± 0.04 | 0.18 | 1.7 |
+| 1000 linear rungs | -0.01 ± 0.07 | 0.28 | 5.3 |
 
 ### Bayes factors
 

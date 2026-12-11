@@ -1,0 +1,34 @@
+{
+  "code": {
+    "commit": "f7880e49d9ad5caefb592095a049885db351dd46",
+    "dirty": false
+  },
+  "command": [
+    "pixi",
+    "run",
+    "python",
+    "benchmarks/ti_lag.py",
+    "--seeds",
+    "1"
+  ],
+  "environment": {
+    "lockfile": "pixi.lock",
+    "sha256": "a998e1ebcc5aa933ddf37b0d0550b12d7f16d651cef44bddc58d32ff7819cbb5"
+  },
+  "finished": "2026-12-11T07:48:43+00:00",
+  "hardware": "gluon, AMD Ryzen 7 5800H with Radeon Graphics, GPU NVIDIA GeForce RTX 3060 Laptop GPU",
+  "id": "2026-12-11_ti-lag-rerun-pilot",
+  "libraries": {
+    "blackjax": "1.7.2.dev15+g58dcc8bc7",
+    "jax": "0.12.0.1",
+    "jaxlib": "0.12.0.1",
+    "numpyro": "0.22.0",
+    "optax": "0.2.8"
+  },
+  "outputs": [
+    "output.txt"
+  ],
+  "question": "devnotes/experiments/2026-11-27-ti-lag.md",
+  "started": "2026-12-11T07:47:51+00:00",
+  "status": "done"
+}
