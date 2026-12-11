@@ -1,0 +1,44 @@
+{
+  "code": {
+    "commit": "a8a027b2de23b69524ba72d72d1119894947f304",
+    "dirty": false
+  },
+  "command": [
+    "pixi",
+    "run",
+    "-e",
+    "gpu",
+    "python",
+    "benchmarks/ti_cpu_budget.py",
+    "--setup",
+    "C",
+    "--target",
+    "toy",
+    "--rungs",
+    "1000",
+    "--chains",
+    "64",
+    "--seeds",
+    "32"
+  ],
+  "environment": {
+    "lockfile": "pixi.lock",
+    "sha256": "a998e1ebcc5aa933ddf37b0d0550b12d7f16d651cef44bddc58d32ff7819cbb5"
+  },
+  "finished": "2026-12-11T00:20:01+00:00",
+  "hardware": "gluon, AMD Ryzen 7 5800H with Radeon Graphics, GPU NVIDIA GeForce RTX 3060 Laptop GPU",
+  "id": "2026-12-11_ti-gpu-budget-toy-C64-1000",
+  "libraries": {
+    "blackjax": "1.7.2.dev15+g58dcc8bc7",
+    "jax": "0.12.1",
+    "jaxlib": "0.12.1",
+    "numpyro": "0.22.0",
+    "optax": "0.2.9"
+  },
+  "outputs": [
+    "output.txt"
+  ],
+  "question": "devnotes/experiments/2026-11-27-ti-batches-error.md",
+  "started": "2026-12-11T00:13:16+00:00",
+  "status": "done"
+}
