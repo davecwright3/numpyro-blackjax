@@ -52,6 +52,7 @@ def test_superchain_layout_and_needs_model():
         starting_positions(compile_model(gaussian), "advi", jax.random.key(0), 4)
 
 
+@pytest.mark.slow
 def test_chees_from_advi():
     result = ChEES(
         small_hierarchical(),

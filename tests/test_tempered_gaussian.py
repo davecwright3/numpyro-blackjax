@@ -61,7 +61,7 @@ def check(result, y, *, moment_tol=5.0):
     np.testing.assert_allclose(result.log_Z_std, errors.std(ddof=1))
 
 
-@pytest.mark.parametrize("dim", [1, 10])
+@pytest.mark.parametrize("dim", [1, pytest.param(10, marks=pytest.mark.slow)])
 @pytest.mark.parametrize(
     "metric", ["fisher_diag", "variance_diag", "score_diag", "dense"]
 )
@@ -76,6 +76,7 @@ def test_moments_and_evidence(dim, metric):
     check(smc.run(jax.random.key(1), y), y)
 
 
+@pytest.mark.slow
 def test_dense_metric_evidence_needs_cross_fitting():
     """Regression test for the evidence bias that motivates ``cross_fit=True``."""
     y = data(30)

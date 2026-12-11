@@ -33,6 +33,7 @@ def log_evidence(y, noise):
     return float(sum(marginal.log_prob(y[:, j]) for j in range(y.shape[1])))
 
 
+@pytest.mark.slow
 def test_bayes_factor_against_analytic_and_two_runs():
     sampler = TemperedSMC
     y = data(5)
@@ -63,7 +64,7 @@ def test_bayes_factor_against_analytic_and_two_runs():
 
 def test_init_from_a_dict_and_mismatched_run_counts():
     y = data(2)
-    stage1 = TemperedSMC(reference, num_particles=400, num_independent_runs=3).run(
+    stage1 = TemperedSMC(reference, num_particles=64, num_independent_runs=3).run(
         jax.random.key(1), y
     )
     pooled = {"mu": stage1.particles["mu"].reshape(-1, 2)}
@@ -72,10 +73,10 @@ def test_init_from_a_dict_and_mismatched_run_counts():
             model,
             reference=reference,
             init=init,
-            num_particles=300,
+            num_particles=48,
             num_independent_runs=2,
         ).run(jax.random.key(2), y)
-        assert result.particles["mu"].shape == (2, 300, 2)
+        assert result.particles["mu"].shape == (2, 48, 2)
         assert bool(jnp.all(jnp.isfinite(result.log_Z)))
 
 
@@ -199,6 +200,7 @@ def test_union_densities():
     )
 
 
+@pytest.mark.slow
 def test_union_bayes_factor():
     # Tolerance: 3 standard errors over 16 runs plus 0.01, as in the spec.
     y = union_data()
@@ -268,11 +270,11 @@ def test_union_init():
     assert out.particles["s"].shape == (1, 200)
 
     # missing site is drawn from its prior
-    missing = {"mu": jnp.zeros((4000,))}
-    out = TemperedSMC(model_b, reference=model_a, init=missing, num_particles=4000).run(
+    missing = {"mu": jnp.zeros((200,))}
+    out = TemperedSMC(model_b, reference=model_a, init=missing, num_particles=200).run(
         jax.random.key(0), y
     )
-    assert out.particles["s"].shape == (1, 4000)
+    assert out.particles["s"].shape == (1, 200)
 
     def b_improper(y):
         numpyro.sample("mu", dist.Normal(0.0, MU_SD))

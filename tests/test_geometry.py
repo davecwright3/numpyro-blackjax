@@ -67,6 +67,7 @@ def correlated_model(precision):
     numpyro.factor("loglike", -0.5 * x @ precision @ x)
 
 
+@pytest.mark.slow
 def test_tuning_on_badly_scaled_target():
     """Scales spanning six orders of magnitude, far narrower than the prior."""
     y = jnp.array([0.5, -2.0, 300.0])
@@ -89,6 +90,7 @@ def test_tuning_on_badly_scaled_target():
     assert int(result.history.num_divergent[0, :n].sum()) == 0
 
 
+@pytest.mark.slow
 def test_dense_metric_helps_on_correlated_target():
     rho = 0.999
     cov = jnp.array([[1.0, rho], [rho, 1.0]])

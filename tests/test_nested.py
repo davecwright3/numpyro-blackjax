@@ -27,6 +27,7 @@ def exact():
     return float(log_Z), float(var * Y.sum()), float(np.sqrt(var))
 
 
+@pytest.mark.slow
 def test_conjugate_evidence_and_posterior():
     log_Z, mean, sd = exact()
     errors, reported = [], []

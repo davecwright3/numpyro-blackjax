@@ -884,12 +884,18 @@ def switch_runs():
     sampler = ThermodynamicIntegration(
         switch_full, reference=switch_null, num_chains=64, ladder=2000, store_trace=True
     )
-    return [sampler.run(jax.random.key(seed), SWITCH_X, SWITCH_Y) for seed in range(4)]
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        runs = [
+            sampler.run(jax.random.key(seed), SWITCH_X, SWITCH_Y) for seed in range(4)
+        ]
+    warned = [str(w.message) for w in record if "acceptance" in str(w.message)]
+    return runs, warned
 
 
 @pytest.mark.slow
 def test_regression_switch_acceptance(switch_runs):
-    for result in switch_runs:
+    for result in switch_runs[0]:
         per_rung = np.asarray(result.trace["acceptance"]).mean(axis=1)
         assert per_rung.min() >= 0.3, per_rung.min()
 
@@ -897,7 +903,7 @@ def test_regression_switch_acceptance(switch_runs):
 @pytest.mark.slow
 def test_regression_switch_log_bf(switch_runs):
     truth = switch_log_bf()
-    for result in switch_runs:
+    for result in switch_runs[0]:
         within(result.estimates["ti"], truth)
         assert float(result.estimates["ti"][1]) < 0.1, result.estimates["ti"]
 
@@ -934,13 +940,7 @@ def test_acceptance_warning_chunks():
 
 
 @pytest.mark.slow
-def test_regression_switch_no_warning():
-    sampler = ThermodynamicIntegration(
-        switch_full, reference=switch_null, num_chains=64, ladder=2000
-    )
-    with warnings.catch_warnings(record=True) as record:
-        warnings.simplefilter("always")
-        for seed in range(4):
-            sampler.run(jax.random.key(seed), SWITCH_X, SWITCH_Y)
-    messages = [str(w.message) for w in record if "acceptance" in str(w.message)]
+def test_regression_switch_no_warning(switch_runs):
+    # the warnings switch_runs recorded while it ran
+    messages = switch_runs[1]
     assert not messages, messages

@@ -43,6 +43,7 @@ def mean_within(err, k=4.0, floor=0.0):
     ],
     ids=["80/20", "widths"],
 )
+@pytest.mark.slow
 def test_global_move_gives_iid_mode_weights(kwargs):
     mixture = Mixture.make(2, **kwargs)
     result = TemperedSMC(
@@ -75,6 +76,7 @@ def test_without_global_move_mode_weights_scatter_more():
     assert mean_within(lz_err, floor=0.02)  # still unbiased, just noisier
 
 
+@pytest.mark.slow
 def test_global_move_restricted_to_one_site():
     """Bimodal site ``a``, unimodal ``b``; the move only proposes ``a``."""
     mixture = Mixture.make(2, [0.8, 0.2], sigmas=[0.2, 0.4])
@@ -120,6 +122,7 @@ def narrow_mode_proposal(mixture, scale=2.0):
     )
 
 
+@pytest.mark.slow
 def test_user_proposal_finds_a_mode_no_particle_reaches():
     """10-D, equal weights, widths 0.2 vs 0.6: without help every run loses the
     narrow mode (log Z off by log 2). A user proposal near it brings it back."""

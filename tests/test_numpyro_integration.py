@@ -5,6 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import numpyro
 import numpyro.distributions as dist
+import pytest
 from numpyro.infer import MCMC, NUTS, Predictive
 from scipy import stats
 
@@ -26,6 +27,7 @@ def constrained_model(y, trials, successes=None):
         numpyro.sample("successes", dist.Binomial(trials, p), obs=successes)
 
 
+@pytest.mark.slow
 def test_constrained_model_matches_nuts_and_feeds_predictive():
     result = TemperedSMC(
         constrained_model, num_particles=2000, num_independent_runs=4

@@ -31,6 +31,7 @@ def test_layout(init):
     assert len({tuple(np.asarray(g[0])) for g in groups}) == 4
 
 
+@pytest.mark.slow
 def test_converged_and_unconverged():
     def run(warmup, samples=10):
         return ChEES(

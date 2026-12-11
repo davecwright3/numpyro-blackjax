@@ -2,6 +2,7 @@
 
 import jax
 import numpy as np
+import pytest
 from test_outliers import small_hierarchical
 
 from numpyro_blackjax import ChEES
@@ -35,6 +36,7 @@ def test_pathfinder_superchain_layout():
     assert len(np.unique(mu[:, 0])) == 4
 
 
+@pytest.mark.slow
 def test_chees_from_pathfinder():
     # the seed whose uniform start leaves 4 chains stuck (tests/test_outliers.py)
     result = ChEES(
