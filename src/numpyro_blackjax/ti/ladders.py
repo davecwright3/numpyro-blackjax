@@ -138,8 +138,10 @@ def neyman_ladder(
     :class:`~numpyro_blackjax.results.TIResult` (its ``betas``, ``delta_mean``
     and ``delta_var``); nothing is sampled.
 
-    As in the paper (Sec. 3.4), the old rungs are split into ``num_groups`` runs
-    of consecutive rungs with equal numbers of rungs. :math:`\sigma` of a run is
+    As in the paper (Sec. 3.4), the old rungs are split into runs of
+    consecutive rungs with equal numbers of rungs; here there are
+    ``num_groups`` runs. The default, 10, is the number of groups in the
+    paper's 1000-rung pilot (Sec. 5.1), whose groups held 100 rungs each. :math:`\sigma` of a run is
     the spread of all its :math:`\Delta` values, pooling rungs, chains and both
     directions, so it includes the change of the mean across the run. The
     density is constant over each run's range of :math:`\beta`, from its first

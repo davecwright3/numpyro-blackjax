@@ -166,9 +166,9 @@ The `ti` error comes from the spread of the per-chain integrals:
   direction) for an error bar.
 - It does not include lag bias. Check `gap` for that.
 
-The paper ran one chain per direction and estimated the error from groups of rungs along
-the ladder. On the 20-D Gaussian and the paper's toy model, that error ranged from 4x too
-large to 3.5x too small, so this package does not offer it.
+The paper ran one chain per direction and estimated the error from the spread of $\Delta$
+in groups of consecutive rungs along the ladder. This package does not compute that error,
+so with `num_chains=2` the `ti` error is NaN.
 
 Compare `bar` with `log_Z`. On the 20-D Gaussian of `tests/test_ti.py`, with 64 chains
 and 16 seeds per setting (`benchmarks/results/2026-11-27_ti-lag`):
@@ -194,8 +194,10 @@ and 16 seeds per setting (`benchmarks/results/2026-11-27_ti-lag`):
 
 `neyman_ladder` makes the rung density proportional to the standard deviation of the
 integrand, as in [Neyman allocation](https://en.wikipedia.org/wiki/Neyman_allocation). It
-estimates that standard deviation in 10 groups of rungs, as in the paper. A floor keeps
-every region at least 0.1 of the mean density.
+estimates that standard deviation in 10 groups of consecutive rungs, pooling all chains
+and both directions. The paper's 1000-rung pilot also had 10 groups, of 100 rungs each;
+the default 250-rung first round gives groups of 25 rungs. A floor keeps every region at
+least 0.1 of the mean density.
 
 On the same 20-D Gaussian (`benchmarks/results/2026-11-27_ti-neyman`, 16 seeds):
 

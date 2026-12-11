@@ -99,9 +99,8 @@ class ThermodynamicIntegration:
     freedom per direction, so it is itself uncertain for small m; use at
     least 16 chains (8 per direction) for an error bar. This departs from the
     paper (Sec. 5.1-5.2), which ran one chain per direction and estimated the
-    error from groups of consecutive rungs along the ladder. On a 20-D
-    Gaussian and the paper's toy model, that error ranged from 4x too large
-    to 3.5x too small, depending on the target and the ladder.
+    error from groups of consecutive rungs along the ladder; this package
+    does not compute that error.
 
     By default, a ladder given as a number of rungs ``n`` is adaptive
     (Malnati et al. Sec. 3.4): :meth:`run` sweeps a linear ladder of
